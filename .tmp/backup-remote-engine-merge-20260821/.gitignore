@@ -1,0 +1,24 @@
+# JavaScript dependencies and build output
+node_modules/
+dist/
+.tsbuildinfo-node/
+*.tsbuildinfo
+
+# Rust build output
+target/
+src-tauri/target/
+
+# Local runtime state, project artifacts, and recoverable backups
+.cache/
+.tmp/
+
+# Bundled third-party executables are local runtime dependencies.  They exceed
+# GitHub's normal file-size limit and must be supplied separately for releases.
+engines/
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+*.log
+Thumbs.db
+.DS_Store

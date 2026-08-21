@@ -1,0 +1,1 @@
+{"root":["./src/main.tsx","./src/vite-env.d.ts","./src/app/app.tsx","./src/lib/backend.ts","./src/stores/appstore.test.ts","./src/stores/appstore.ts","./src/types/pipeline.ts"],"version":"5.9.3"}

@@ -1,0 +1,11 @@
+A:\project\splat\src-tauri\target\release\deps\tauri_plugin_fs-bb19a88ad2b920f1.d: C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\lib.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\commands.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\config.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\desktop.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\error.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\file_path.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\scope.rs
+
+A:\project\splat\src-tauri\target\release\deps\libtauri_plugin_fs-bb19a88ad2b920f1.rmeta: C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\lib.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\commands.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\config.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\desktop.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\error.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\file_path.rs C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\scope.rs
+
+C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\lib.rs:
+C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\commands.rs:
+C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\config.rs:
+C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\desktop.rs:
+C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\error.rs:
+C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\file_path.rs:
+C:\Users\YanMJ\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-fs-2.5.1\src\scope.rs:

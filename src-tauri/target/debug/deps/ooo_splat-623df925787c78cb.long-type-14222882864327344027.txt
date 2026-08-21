@@ -1,0 +1,1 @@
+MapWhile<std::io::Lines<std::io::BufReader<std::fs::File>>, fn(std::result::Result<std::string::String, SplatError>) -> std::option::Option<std::string::String> {std::result::Result::<std::string::String, SplatError>::ok}>

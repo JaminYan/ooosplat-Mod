@@ -1,0 +1,2 @@
+cargo:rustc-link-search=native=A:\project\splat\src-tauri\target\release\build\webview2-com-sys-18ccdafc9268f088\out\x64
+cargo:rustc-link-lib=advapi32
