@@ -1,0 +1,172 @@
+import { create } from "zustand";
+import {
+  downloadColmapCuda,
+  setColmapBackend as setColmapBackendInvoke,
+  setFfmpegHwAccel as setFfmpegHwAccelInvoke,
+} from "../lib/backend";
+import type {
+  ColmapBackend,
+  EffectiveSettings,
+  EngineStatus,
+  FfmpegHwAccel,
+  FramePlan,
+  PipelineEvent,
+  PipelineResult,
+  ProjectSummary,
+  Quality,
+  RunPhase,
+  VideoInfo,
+} from "../types/pipeline";
+interface AppState {
+  videoPath: string | null;
+  projectsRoot: string;
+  projects: ProjectSummary[];
+  quality: Quality;
+  video: VideoInfo | null;
+  plan: FramePlan | null;
+  engines: EngineStatus[];
+  /** 当前生效的设置（含 COLMAP 后端）。UI 从这里读取与切换。 */
+  settings: EffectiveSettings | null;
+  phase: RunPhase;
+  progress: number;
+  progressMessage: string;
+  latestEvent: PipelineEvent | null;
+  events: PipelineEvent[];
+  result: PipelineResult | null;
+  error: string | null;
+  /** 上次下载 CUDA COLMAP 的提示信息，独立于 error 流。 */
+  settingsNotice: string | null;
+  setVideoPath: (path: string | null) => void;
+  setProjectsRoot: (path: string) => void;
+  setProjects: (projects: ProjectSummary[]) => void;
+  setQuality: (quality: Quality) => void;
+  setAnalysis: (video: VideoInfo, plan: FramePlan) => void;
+  setEngines: (engines: EngineStatus[]) => void;
+  setSettings: (settings: EffectiveSettings) => void;
+  setColmapBackend: (backend: ColmapBackend) => Promise<void>;
+  setFfmpegHwAccel: (mode: FfmpegHwAccel) => Promise<void>;
+  downloadCudaColmap: () => Promise<void>;
+  clearSettingsNotice: () => void;
+  setPhase: (phase: RunPhase) => void;
+  beginRun: () => void;
+  receiveEvent: (event: PipelineEvent) => void;
+  setResult: (result: PipelineResult | null) => void;
+  setError: (error: string | null) => void;
+}
+export const useAppStore = create<AppState>((set, get) => ({
+  videoPath: null,
+  projectsRoot: "",
+  projects: [],
+  quality: "balanced",
+  video: null,
+  plan: null,
+  engines: [],
+  settings: null,
+  phase: "idle",
+  progress: 0,
+  progressMessage: "",
+  latestEvent: null,
+  events: [],
+  result: null,
+  error: null,
+  settingsNotice: null,
+  setVideoPath: (videoPath) =>
+    set({ videoPath, video: null, plan: null, result: null, error: null, progress: 0, phase: "idle" }),
+  setProjectsRoot: (projectsRoot) => set({ projectsRoot }),
+  setProjects: (projects) => set({ projects }),
+  setQuality: (quality) => set({ quality, plan: null, result: null, error: null }),
+  setAnalysis: (video, plan) => set({ video, plan }),
+  setEngines: (engines) => set({ engines }),
+  setSettings: (settings) => set({ settings }),
+  setColmapBackend: async (backend) => {
+    const { settings } = get();
+    if (settings?.colmapBackend === backend) return;
+    try {
+      const next = await setColmapBackendInvoke(backend);
+      set({
+        settings: settings
+          ? { ...settings, settings: next, colmapBackend: next.colmapBackend }
+          : null,
+        settingsNotice: `已切换到 ${backend === "cuda" ? "COLMAP CUDA" : "COLMAP CPU/no-CUDA"}。`,
+      });
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : String(error),
+        settingsNotice:
+          backend === "cuda"
+            ? "切换失败：请先确认已下载 CUDA 版 COLMAP，且 GPU 驱动支持。"
+            : "切换失败：COLMAP CPU 校验未通过。",
+      });
+    }
+  },
+  setFfmpegHwAccel: async (mode) => {
+    const { settings } = get();
+    if (settings?.settings.ffmpegHwAccel === mode) return;
+    try {
+      const next = await setFfmpegHwAccelInvoke(mode);
+      set({
+        settings: settings
+          ? { ...settings, settings: next }
+          : null,
+        settingsNotice: `FFmpeg 抽帧硬件加速：${describeFfmpegHwAccel(next.ffmpegHwAccel)}。`,
+      });
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : String(error),
+        settingsNotice: "切换 FFmpeg 硬件加速失败：未找到 ffmpeg.exe。",
+      });
+    }
+  },
+  downloadCudaColmap: async () => {
+    set({ settingsNotice: "正在请求 CUDA COLMAP 状态…", error: null });
+    try {
+      const status = await downloadColmapCuda();
+      set({
+        settingsNotice: status.exists
+          ? `CUDA COLMAP 已就绪：${status.version ?? status.path}`
+          : "CUDA COLMAP 尚未在本地。请在终端运行 npm run download:colmap-cuda。",
+      });
+    } catch (error) {
+      set({
+        settingsNotice:
+          error instanceof Error ? error.message : "无法下载 CUDA COLMAP，请稍后重试。",
+      });
+    }
+  },
+  clearSettingsNotice: () => set({ settingsNotice: null }),
+  setPhase: (phase) => set({ phase }),
+  beginRun: () =>
+    set({
+      phase: "running",
+      progress: 0,
+      progressMessage: "正在创建项目",
+      latestEvent: null,
+      events: [],
+      result: null,
+      error: null,
+    }),
+  receiveEvent: (event) =>
+    set((state) => {
+      if (state.latestEvent && event.sequence > 0 && event.sequence <= state.latestEvent.sequence) {
+        return state;
+      }
+      const events = [...state.events, event].slice(-500);
+      return {
+        events,
+        latestEvent: event,
+        progress: Math.max(state.progress, Math.min(100, event.progress)),
+        progressMessage: event.message,
+      };
+    }),
+  setResult: (result) => set({ result }),
+  setError: (error) => set({ error }),
+}));
+
+function describeFfmpegHwAccel(mode: FfmpegHwAccel): string {
+  switch (mode) {
+    case "off": return "关闭（CPU 软解码）";
+    case "auto": return "自动";
+    case "d3d11va": return "D3D11VA";
+    case "cuda": return "CUDA / NVDEC";
+  }
+}

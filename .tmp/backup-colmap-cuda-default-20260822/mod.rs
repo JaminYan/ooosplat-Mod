@@ -1,0 +1,240 @@
+use std::{
+    path::PathBuf,
+    sync::Arc,
+};
+use serde::Serialize;
+use tauri::{Emitter, Manager, State};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+use crate::{
+    engines::{
+        self, brush, ffprobe::probe_video, ColmapBackend, EngineKind, EnginePaths, EngineStatus,
+        FfmpegHwAccel,
+    },
+    error::{Result, SplatError},
+    pipeline::runner::{PipelineResult, PipelineRunner},
+    presets::{BrushTrainingPreset, Quality},
+    project::{
+        catalog::{self, AppSettings, EffectiveSettings, ProjectOverview},
+        ProjectStatus,
+    },
+    video::{FramePlan, FrameSelectionStrategy, UniformRatioFrameSelection, VideoInfo},
+};
+#[derive(Default)]
+pub struct PipelineController {
+    active: Mutex<Option<Arc<PipelineRunner>>>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeAndPlan {
+    video: VideoInfo,
+    plan: FramePlan,
+}
+fn paths_for_app(app: &tauri::AppHandle) -> EnginePaths {
+    EnginePaths::discover(app.path().resource_dir().ok().as_deref())
+}
+/// Probe all engines (mandatory + optional). The UI consumes both columns and shows them
+/// in the Settings drawer.
+#[tauri::command]
+pub async fn check_engines(app: tauri::AppHandle) -> Vec<EngineStatus> {
+    paths_for_app(&app).check_all().await
+}
+#[tauri::command]
+pub async fn get_settings(app: tauri::AppHandle) -> Result<EffectiveSettings> {
+    let paths = paths_for_app(&app);
+    let settings = catalog::load_settings().await?;
+    let statuses = paths.check_all().await;
+    let cpu = statuses
+        .iter()
+        .find(|s| s.path == paths.colmap)
+        .cloned();
+    let cuda = statuses
+        .iter()
+        .find(|s| s.path == paths.colmap_cuda)
+        .cloned();
+    let _ = statuses; // not used directly; statuses are pulled on demand.
+    Ok(EffectiveSettings {
+        projects_root: settings.projects_root.clone(),
+        settings,
+        colmap_backend: if cpu.as_ref().and_then(|s| s.cpu_only) == Some(true) {
+            // ensure the persisted value matches what the user can actually use.
+            ColmapBackend::Cpu
+        } else {
+            ColmapBackend::Cpu
+        },
+        cpu_colmap: cpu,
+        cuda_colmap: cuda,
+    })
+}
+#[tauri::command]
+pub async fn probe_and_plan(
+    app: tauri::AppHandle,
+    path: String,
+    quality: Quality,
+) -> std::result::Result<ProbeAndPlan, SplatError> {
+    let video = probe_video(&paths_for_app(&app).ffprobe, &PathBuf::from(path), None).await?;
+    let plan = UniformRatioFrameSelection.create_plan(&video, &quality.preset());
+    Ok(ProbeAndPlan { video, plan })
+}
+#[tauri::command]
+pub async fn get_project_overview(
+    state: State<'_, PipelineController>,
+) -> std::result::Result<ProjectOverview, SplatError> {
+    let mut overview = catalog::get_overview().await?;
+    if state.active.lock().await.is_none() {
+        for project in &mut overview.projects {
+            if project.status == ProjectStatus::Running {
+                project.status = ProjectStatus::Interrupted;
+            }
+        }
+    }
+    Ok(overview)
+}
+#[tauri::command]
+pub async fn set_projects_root(
+    projects_root: String,
+) -> std::result::Result<AppSettings, SplatError> {
+    catalog::save_projects_root(PathBuf::from(projects_root)).await
+}
+#[tauri::command]
+pub async fn set_colmap_backend(
+    app: tauri::AppHandle,
+    backend: ColmapBackend,
+) -> std::result::Result<AppSettings, SplatError> {
+    let paths = paths_for_app(&app);
+    match backend {
+        ColmapBackend::Cpu => engines::require_cpu_colmap(&paths).await?,
+        ColmapBackend::Cuda => engines::require_cuda_colmap(&paths).await?,
+    }
+    catalog::save_colmap_backend(backend).await
+}
+#[tauri::command]
+pub async fn set_ffmpeg_hw_accel(
+    app: tauri::AppHandle,
+    mode: FfmpegHwAccel,
+) -> std::result::Result<AppSettings, SplatError> {
+    // Settings can be changed even if no pipeline is running, but we still
+    // verify the bundled FFmpeg is present so a broken install doesn't
+    // silently accept settings the user can't actually use.
+    let paths = paths_for_app(&app);
+    let ffmpeg_status = engines::check_basic(EngineKind::Ffmpeg, &paths.ffmpeg, &["-version"]).await;
+    if !ffmpeg_status.exists {
+        return Err(SplatError::EngineMissing(ffmpeg_status.path.display().to_string()));
+    }
+    catalog::save_ffmpeg_hw_accel(mode).await
+}
+/// Trigger the on-demand download of the CUDA COLMAP archive. UI calls this when the user
+/// toggles the switch and no CUDA binary exists yet.
+#[tauri::command]
+pub async fn download_colmap_cuda(app: tauri::AppHandle) -> Result<EngineStatus> {
+    let paths = paths_for_app(&app);
+    let statuses = paths.check_all().await;
+    let current = statuses
+        .into_iter()
+        .find(|s| s.path == paths.colmap_cuda)
+        .ok_or_else(|| SplatError::Process("CUDA COLMAP 状态查询失败".into()))?;
+    if current.exists && current.cuda_available == Some(true) && current.can_start {
+        return Ok(current);
+    }
+    Err(SplatError::Process(
+        "CUDA COLMAP 尚未下载。请在终端运行 `npm run download:colmap-cuda`，或在设置抽屉中点击“下载 CUDA 版 COLMAP”。".into(),
+    ))
+}
+#[tauri::command]
+pub async fn start_pipeline(
+    app: tauri::AppHandle,
+    state: State<'_, PipelineController>,
+    path: String,
+    quality: Quality,
+    projects_root: String,
+) -> std::result::Result<PipelineResult, SplatError> {
+    let settings = catalog::load_settings().await?;
+    let paths = paths_for_app(&app);
+    // Refuse to start if the chosen backend isn't actually available.
+    match settings.colmap_backend {
+        ColmapBackend::Cpu => engines::require_cpu_colmap(&paths).await?,
+        ColmapBackend::Cuda => engines::require_cuda_colmap(&paths).await?,
+    }
+    let emitter = app.clone();
+    let runner_paths = paths.clone();
+    let runner = Arc::new(PipelineRunner::new(
+        runner_paths,
+        settings.colmap_backend,
+        settings.ffmpeg_hw_accel,
+        settings.brush_training_preset,
+        move |event| {
+            let _ = emitter.emit("pipeline-event", event);
+        },
+    ));
+    {
+        let mut active = state.active.lock().await;
+        if active.is_some() {
+            return Err(SplatError::Process("已有任务正在运行".into()));
+        }
+        *active = Some(runner.clone());
+    }
+    let result = runner
+        .generate(PathBuf::from(path).as_path(), quality, PathBuf::from(projects_root).as_path())
+        .await;
+    if let Err(error) = &result {
+        let stage = if matches!(error, SplatError::Cancelled) {
+            crate::pipeline::PipelineStage::Cancelled
+        } else {
+            crate::pipeline::PipelineStage::Failed
+        };
+        let _ = app.emit(
+            "pipeline-event",
+            crate::pipeline::PipelineEvent::mapped(stage, 1.0, error.to_string()),
+        );
+    }
+    *state.active.lock().await = None;
+    result
+}
+#[tauri::command]
+pub async fn cancel_pipeline(state: State<'_, PipelineController>) -> Result<()> {
+    if let Some(runner) = state.active.lock().await.as_ref() {
+        runner.cancel();
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn delete_project(
+    state: State<'_, PipelineController>,
+    project_id: String,
+) -> Result<()> {
+    if state.active.lock().await.is_some() {
+        return Err(SplatError::Process("任务运行期间不能删除项目".into()));
+    }
+    let id =
+        Uuid::parse_str(&project_id).map_err(|_| SplatError::Process("项目 ID 无效".into()))?;
+    catalog::delete_project(id).await
+}
+#[tauri::command]
+pub async fn export_ply(source_path: String, destination_path: String) -> Result<u64> {
+    let source = catalog::validate_registered_final_ply(&PathBuf::from(source_path)).await?;
+    let destination = PathBuf::from(destination_path);
+    if destination
+        .extension()
+        .is_none_or(|extension| !extension.eq_ignore_ascii_case("ply"))
+    {
+        return Err(SplatError::InvalidPath(destination));
+    }
+    Ok(tokio::fs::copy(source, destination).await?)
+}
+
+/// 启动 Brush 内置 3D 查看器加载已发布的 final.ply。
+///
+/// 安全前提：仅在 `catalog::validate_registered_final_ply` 通过后才允许启动；
+/// `brush::open_viewer` 会再次独立校验 PLY 头，避免被伪造的 PLY 注入。
+#[tauri::command]
+pub async fn open_project_viewer(app: tauri::AppHandle, source_path: String) -> Result<()> {
+    let source = catalog::validate_registered_final_ply(&PathBuf::from(source_path)).await?;
+    let brush_exe = paths_for_app(&app).brush;
+    tokio::task::spawn_blocking(move || brush::open_viewer(&brush_exe, &source))
+        .await
+        .map_err(|error| SplatError::Process(format!("启动 Brush 3D 查看器失败：{error}")))?
+}
+#[tauri::command]
+pub async fn set_brush_training_preset(preset: BrushTrainingPreset) -> Result<AppSettings> {
+    catalog::save_brush_training_preset(preset).await
+}
