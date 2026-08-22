@@ -5,6 +5,8 @@ node_modules/
 /.backup/
 /.tmp/
 /src-tauri/.tmp/
+/dist/
+/src-tauri/target/
 /engines/gsplat/python/
 /engines/gsplat/source/
 /engines/gsplat/*.log
