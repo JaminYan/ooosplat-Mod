@@ -48,6 +48,11 @@ const formatDuration = (milliseconds: number | null) => {
 const formatVideoDuration = (seconds: number) => `${Math.floor(seconds / 60)}:${Math.round(seconds % 60).toString().padStart(2, "0")}`;
 const formatDate = (value: string | null) => value ? new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(value)) : "—";
 const qualityLabel = (quality: Quality) => qualities.find((item) => item.value === quality)?.label ?? quality;
+const trainingLabel = (project: ProjectSummary) => {
+  if (project.trainingBackend === "brush") return `Brush ${project.brushTrainingPreset.toUpperCase()}`;
+  const cap: Record<GsplatSplatCap, string> = { auto: "自动安全", "1m": "100 万", "2m": "200 万", "4m": "400 万" };
+  return `gsplat Splat${cap[project.gsplatSplatCap]}`;
+};
 const statusLabel: Record<ProjectStatus, string> = { running: "处理中", completed: "已完成", failed: "失败", cancelled: "已取消", interrupted: "已中断" };
 const stagePosition = (stage?: string) => {
   if (!stage || ["created", "probingVideo", "planningFrames"].includes(stage)) return 0;
@@ -91,6 +96,7 @@ function ProjectRow({ project, busy, opening, onDelete, onView }: { project: Pro
       <div><dt>SPLAT</dt><dd>{project.splatCount?.toLocaleString() ?? "—"}</dd></div>
       <div><dt>生成日期</dt><dd>{formatDate(project.completedAt ?? project.createdAt)}</dd></div>
       <div><dt>耗时</dt><dd>{formatDuration(project.durationMs)}</dd></div>
+      <div><dt>训练</dt><dd>{trainingLabel(project)}</dd></div>
       <div><dt>档位</dt><dd>{qualityLabel(project.quality)}</dd></div>
     </dl>
     <div className="project-actions">
@@ -222,6 +228,7 @@ function BrushTrainingPresetBlock() {
   const store = useAppStore();
   const settings = store.settings;
   if (!settings) return <p className="settings-empty">正在读取设置…</p>;
+  if (settings.settings.trainingBackend !== "brush") return null;
   const current: BrushTrainingPreset = settings.settings.brushTrainingPreset;
   const options: Array<{ value: BrushTrainingPreset; title: string; hint: string }> = [
     { value: "a", title: "A · 稳定均衡（默认）", hint: "适合多数设备；控制显存与训练时间。" },

@@ -98,6 +98,9 @@ export interface ProjectSummary {
   completedAt: string | null;
   durationMs: number | null;
   quality: Quality;
+  trainingBackend: TrainingBackend;
+  brushTrainingPreset: BrushTrainingPreset;
+  gsplatSplatCap: GsplatSplatCap;
   sourceName: string;
   registeredRatio: number | null;
   points3d: number | null;

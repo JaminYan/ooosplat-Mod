@@ -122,6 +122,8 @@ impl ProjectManager {
             failure_message: None,
             app_id: crate::pipeline::PROJECT_APP_ID.to_string(),
             training_backend: crate::engines::TrainingBackend::Brush,
+            brush_training_preset: crate::presets::BrushTrainingPreset::A,
+            gsplat_splat_cap: crate::presets::GsplatSplatCap::Auto,
             timings: crate::pipeline::PipelineTimings::default(),
         };
         self.write_metadata(&paths.metadata, &metadata).await?;

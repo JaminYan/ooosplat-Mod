@@ -3,7 +3,11 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{engines::TrainingBackend, presets::Quality, video::VideoInfo};
+use crate::{
+    engines::TrainingBackend,
+    presets::{BrushTrainingPreset, GsplatSplatCap, Quality},
+    video::VideoInfo,
+};
 
 pub mod event;
 pub mod progress;
@@ -87,6 +91,10 @@ pub struct ProjectMetadata {
     pub app_id: String,
     #[serde(default)]
     pub training_backend: TrainingBackend,
+    #[serde(default)]
+    pub brush_training_preset: BrushTrainingPreset,
+    #[serde(default)]
+    pub gsplat_splat_cap: GsplatSplatCap,
     #[serde(default)]
     pub timings: PipelineTimings,
 }

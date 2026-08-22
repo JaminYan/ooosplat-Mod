@@ -384,6 +384,8 @@ impl PipelineRunner {
         let mut state = PipelineStateFile::created(quality);
         state.training_backend = self.training_backend;
         metadata.training_backend = self.training_backend;
+        metadata.brush_training_preset = self.brush_training_preset;
+        metadata.gsplat_splat_cap = self.gsplat_splat_cap;
         let total_started = Instant::now();
         let prepared = self
             .prepare_frames(
@@ -546,7 +548,10 @@ impl PipelineRunner {
         metadata.timings.training_input_ms = phase_started.elapsed().as_millis() as u64;
         state.training_input_complete = true;
         project_manager.write_state(&paths.state, &state).await?;
-        let preset = self.brush_training_preset.apply(quality.preset());
+        let preset = match self.training_backend {
+            TrainingBackend::Brush => self.brush_training_preset.apply(quality.preset()),
+            TrainingBackend::Gsplat => quality.preset(),
+        };
         let engine = match self.training_backend {
             TrainingBackend::Brush => PipelineEngine::Brush,
             TrainingBackend::Gsplat => PipelineEngine::Gsplat,
