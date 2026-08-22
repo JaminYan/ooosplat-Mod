@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{presets::Quality, video::VideoInfo};
+use crate::{engines::TrainingBackend, presets::Quality, video::VideoInfo};
 
 pub mod event;
 pub mod progress;
@@ -39,6 +39,7 @@ pub enum PipelineEngine {
     Ffmpeg,
     Colmap,
     Brush,
+    Gsplat,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +85,25 @@ pub struct ProjectMetadata {
     pub output: Option<ProjectOutput>,
     pub failure_message: Option<String>,
     pub app_id: String,
+    #[serde(default)]
+    pub training_backend: TrainingBackend,
+    #[serde(default)]
+    pub timings: PipelineTimings,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineTimings {
+    pub probe_ms: u64,
+    pub extract_ms: u64,
+    pub select_ms: u64,
+    pub colmap_features_ms: u64,
+    pub colmap_matching_ms: u64,
+    pub colmap_mapping_ms: u64,
+    pub training_input_ms: u64,
+    pub training_ms: u64,
+    pub ply_validation_ms: u64,
+    pub total_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -121,6 +141,10 @@ pub struct PipelineStateFile {
     pub matching_complete: bool,
     pub reconstruction_complete: bool,
     pub brush_complete: bool,
+    #[serde(default)]
+    pub training_input_complete: bool,
+    #[serde(default)]
+    pub training_backend: TrainingBackend,
 }
 
 impl PipelineStateFile {
@@ -135,6 +159,8 @@ impl PipelineStateFile {
             matching_complete: false,
             reconstruction_complete: false,
             brush_complete: false,
+            training_input_complete: false,
+            training_backend: TrainingBackend::Brush,
         }
     }
 }
@@ -146,6 +172,8 @@ pub struct ProjectPaths {
     pub frames: PathBuf,
     pub colmap: PathBuf,
     pub brush: PathBuf,
+    pub training_input: PathBuf,
+    pub gsplat: PathBuf,
     pub logs: PathBuf,
     pub metadata: PathBuf,
     pub state: PathBuf,

@@ -25,8 +25,8 @@ OOOSplat 是一款仅面向 Windows 的桌面应用，用于将录制的 MP4/MOV
 | 领域 | 原项目基线 | 当前本地升级版 |
 | --- | --- | --- |
 | 候选抽帧 | 按源视频 FPS 比例抽帧 | 固定候选速率：快速 1、均衡 2、精细 4 FPS |
-| 画面选择 | 抽帧后直接进入 COLMAP | pHash 合并连续近重复帧；以 Laplacian 方差保留更清晰的代表帧 |
-| COLMAP | CPU/no-CUDA 固定路径 | CPU/CUDA 可切换；新安装默认 CUDA，CPU 保留为回退 |
+| 画面选择 | 抽帧后直接进入 COLMAP | Rayon 有界并行计算 pHash/Laplacian；顺序提交连续近重复分组与删除，保留更清晰的代表帧 |
+| COLMAP | CPU/no-CUDA 固定路径 | CPU/CUDA 可切换；CUDA 实际启用 SIFT 与 SIFT_BRUTEFORCE GPU 参数，CPU 显式禁用 GPU；两条路径输出隔离 |
 | Brush 输入 | 历史实现依赖目录式数据集 | 显式生成并校验 `dataset.zip`，包含 `images/` 与 `sparse/0/` COLMAP 布局 |
 | 进度体验 | 进程日志可覆盖当前提示，空输出无运行提示 | 单调事件序号；日志/心跳继承阶段进度；全任务总进度与阶段计数分开显示 |
 | 项目查看 | 仅在资源管理器定位 PLY | 支持从历史项目直接启动 Brush 3D 查看器 |
@@ -235,9 +235,11 @@ engines/
 
 #### `engines/colmap.rs`
 
-围绕 COLMAP CLI 的特征、匹配和 mapper 包装；实际使用的可执行文件由已选 CPU/CUDA 后端决定：
-* `extract_features` → `feature_extractor --database_path <db> --image_path ../frames --ImageReader.camera_model SIMPLE_RADIAL --ImageReader.single_camera 1 --FeatureExtraction.use_gpu 0`。
-* `match_sequential` → `sequential_matcher --database_path <db> --FeatureMatching.use_gpu 0 --SequentialMatching.overlap 10`。
+围绕 COLMAP CLI 的特征、匹配和 mapper 包装；实际使用的可执行文件与显式的 `ColmapComputeMode` 共同决定行为：
+* CPU：`feature_extractor ... --FeatureExtraction.type SIFT --FeatureExtraction.use_gpu 0`；`sequential_matcher ... --FeatureMatching.type SIFT_BRUTEFORCE --FeatureMatching.use_gpu 0 --SequentialMatching.overlap 10`。
+* CUDA：同一组 SIFT/SIFT_BRUTEFORCE 参数，另传 `use_gpu 1` 与 `gpu_index -1`。
+
+每次重建按后端写入 `work/colmap-attempts/cuda/` 或 `work/colmap-attempts/cpu/`，其中包含独立的 `database.db`、`sparse/` 和 `colmap.log`；因此两种后端不会共享部分写入的特征或匹配数据库。自动 CPU fallback 仍是后续里程碑，不应据此假定当前版本会自动重试。
 * `map` → `mapper --database_path <db> --image_path ../frames --output_path <sparse>`。
 * 单元测试固定 `--use_gpu 0` 参数。
 
@@ -310,7 +312,7 @@ Quality::High     → 保留 1.00, brush_iterations 30_000, brush_max_resolution
 
 * `video/probe.rs` —— `parse_ffprobe_json` 解析出 `VideoInfo { duration, width, height, fps, total_frames, codec, rotation }`。优先使用 `nb_frames`，缺失时回退到 `duration * fps`。拒绝时长 `<0.25 s` 的视频和缺失视频流的情况。同时处理 `side_data_list[].rotation` 与 `tags.rotate`。
 * `video/frame_plan.rs` —— `UniformRatioFrameSelection::create_plan(video, preset)` 返回 `FramePlan`。画质档位使用明确的候选 FPS（快速 1、均衡 2、精细 4），而不是源 FPS 倍数，避免对 30/60 FPS 视频近乎逐帧导出。
-* `video/select.rs` —— 抽帧后在本地执行两阶段筛选：32×32 灰度 DCT 感知哈希（pHash）合并近重复候选，再以缩小灰度图的 Laplacian 方差保留每个近重复簇中更清晰的一张。筛选统计写入 `state.json`，最终 `frames/` 目录只保留送入 COLMAP 的图像。
+* `video/select.rs` —— 抽帧后先以最多 8 个 Rayon 工作线程并行计算 32×32 灰度 DCT pHash 与缩小灰度图 Laplacian 方差；全部指标成功后才按帧名顺序生成选择计划并删除近重复帧。清晰度相等时保留前一帧，指标失败时零删除。筛选统计写入 `state.json`，最终 `frames/` 目录只保留送入 COLMAP 的图像。
 
 ### 3.10 `project/` — 项目布局、元数据、目录索引
 
@@ -476,10 +478,10 @@ phase, progress, progressMessage, latestEvent, events[], result, error
 | --- | --- | --- | --- |
 | FFmpeg / FFprobe | BtbN `ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`（实测 `n8.1.2-34-g9b6c8969e0`，2026-08-21） | LGPL-2.1-or-later（已禁用 GPL/nonfree 编码器） | `archiveSha256 = 14A87B3C…A7287` + `ffmpeg.exe = E41DBF05…F7EB0` + `ffprobe.exe = 08AE7637…7221` |
 | COLMAP (CPU/no-CUDA) | `colmap-x64-windows-nocuda.zip`（`4.1.1`，官方 Windows release，without CUDA） | BSD-3-Clause | `archiveSha256 = FAF1247D…0895A` + `colmap.exe = 4358DF3C…15ADE` |
-| COLMAP (CUDA) · *可选* | `colmap-x64-windows-cuda.zip`（`4.1.1`，官方 Windows release，with CUDA） | BSD-3-Clause | `archiveSha256 = B06064E7…32B9B`；安装包不预置，按需下载 |
+| COLMAP (CUDA) · *可选* | `colmap-x64-windows-cuda.zip`（`4.1.1`，官方 Windows release，with CUDA） | BSD-3-Clause | `archiveSha256 = B06064E7…32B9B` + `colmap.exe = 31D80701…15C7A`；安装包不预置，按需下载 |
 | Brush | `brush-app-x86_64-pc-windows-msvc.zip`（`v0.3.0`） | Apache-2.0 | `archiveSha256 = B68E3E9C…CFCD6` + `brush_app.exe = 37E46CBF…5B34A` |
 
-`requiredFiles[]` 在构建时强制校验可执行文件的 SHA-256；CUDA 版 COLMAP 列入 `optionalFiles[]`，仅在下载后才校验。CPU 版的运行时策略为“仅以 CLI 调用；CPU 版 SIFT 与匹配；不允许 CUDA/cuDNN 运行时文件名”——`health::require_cpu_colmap` 在启动时再次校验，`scripts/verify-engines.ps1` 还会断言 `feature_extractor --h` 声明 "without CUDA"。CUDA 版的运行时策略为“仅以 CLI 调用；GPU 版 SIFT 与匹配；随附 CUDA 运行时”——`health::require_cuda_colmap` 会在切换时执行同样的检查。
+`requiredFiles[]` 在构建时强制校验可执行文件的 SHA-256；CUDA 版 COLMAP 列入 `optionalFiles[]`，下载后同样校验其主程序哈希。CPU 版的运行时策略为“仅以 CLI 调用；CPU 版 SIFT 与匹配；不允许 CUDA/cuDNN 运行时文件名”——`health::require_cpu_colmap` 在启动时再次校验，`scripts/verify-engines.ps1` 还会断言 `feature_extractor --h` 声明 "without CUDA"。CUDA 校验额外要求特征/匹配 GPU 参数与 Mapper BA 参数出现在本机帮助输出。
 
 许可证策略：
 

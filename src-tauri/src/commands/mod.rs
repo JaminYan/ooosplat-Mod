@@ -1,25 +1,22 @@
-use std::{
-    path::PathBuf,
-    sync::Arc,
-};
-use serde::Serialize;
-use tauri::{Emitter, Manager, State};
-use tokio::sync::Mutex;
-use uuid::Uuid;
 use crate::{
     engines::{
         self, brush, ffprobe::probe_video, ColmapBackend, EngineKind, EnginePaths, EngineStatus,
-        FfmpegHwAccel,
+        FfmpegHwAccel, TrainingBackend,
     },
     error::{Result, SplatError},
     pipeline::runner::{PipelineResult, PipelineRunner},
-    presets::{BrushTrainingPreset, Quality},
+    presets::{BrushTrainingPreset, GsplatSplatCap, Quality},
     project::{
         catalog::{self, AppSettings, EffectiveSettings, ProjectOverview},
         ProjectStatus,
     },
     video::{FramePlan, FrameSelectionStrategy, UniformRatioFrameSelection, VideoInfo},
 };
+use serde::Serialize;
+use std::{path::PathBuf, sync::Arc};
+use tauri::{Emitter, Manager, State};
+use tokio::sync::Mutex;
+use uuid::Uuid;
 #[derive(Default)]
 pub struct PipelineController {
     active: Mutex<Option<Arc<PipelineRunner>>>,
@@ -44,16 +41,14 @@ pub async fn get_settings(app: tauri::AppHandle) -> Result<EffectiveSettings> {
     let paths = paths_for_app(&app);
     let settings = catalog::load_settings().await?;
     let statuses = paths.check_all().await;
-    let cpu = statuses
-        .iter()
-        .find(|s| s.path == paths.colmap)
-        .cloned();
+    let cpu = statuses.iter().find(|s| s.path == paths.colmap).cloned();
     let cuda = statuses
         .iter()
         .find(|s| s.path == paths.colmap_cuda)
         .cloned();
     let _ = statuses; // not used directly; statuses are pulled on demand.
     let selected_backend = settings.colmap_backend;
+    let gsplat_available = engines::training::gsplat_runtime_healthy(&paths.root).await;
     Ok(EffectiveSettings {
         projects_root: settings.projects_root.clone(),
         settings,
@@ -62,6 +57,7 @@ pub async fn get_settings(app: tauri::AppHandle) -> Result<EffectiveSettings> {
         colmap_backend: selected_backend,
         cpu_colmap: cpu,
         cuda_colmap: cuda,
+        gsplat_available,
     })
 }
 #[tauri::command]
@@ -115,9 +111,12 @@ pub async fn set_ffmpeg_hw_accel(
     // verify the bundled FFmpeg is present so a broken install doesn't
     // silently accept settings the user can't actually use.
     let paths = paths_for_app(&app);
-    let ffmpeg_status = engines::check_basic(EngineKind::Ffmpeg, &paths.ffmpeg, &["-version"]).await;
+    let ffmpeg_status =
+        engines::check_basic(EngineKind::Ffmpeg, &paths.ffmpeg, &["-version"]).await;
     if !ffmpeg_status.exists {
-        return Err(SplatError::EngineMissing(ffmpeg_status.path.display().to_string()));
+        return Err(SplatError::EngineMissing(
+            ffmpeg_status.path.display().to_string(),
+        ));
     }
     catalog::save_ffmpeg_hw_accel(mode).await
 }
@@ -160,6 +159,8 @@ pub async fn start_pipeline(
         settings.colmap_backend,
         settings.ffmpeg_hw_accel,
         settings.brush_training_preset,
+        settings.gsplat_splat_cap,
+        settings.training_backend,
         move |event| {
             let _ = emitter.emit("pipeline-event", event);
         },
@@ -172,7 +173,11 @@ pub async fn start_pipeline(
         *active = Some(runner.clone());
     }
     let result = runner
-        .generate(PathBuf::from(path).as_path(), quality, PathBuf::from(projects_root).as_path())
+        .generate(
+            PathBuf::from(path).as_path(),
+            quality,
+            PathBuf::from(projects_root).as_path(),
+        )
         .await;
     if let Err(error) = &result {
         let stage = if matches!(error, SplatError::Cancelled) {
@@ -235,4 +240,17 @@ pub async fn open_project_viewer(app: tauri::AppHandle, source_path: String) -> 
 #[tauri::command]
 pub async fn set_brush_training_preset(preset: BrushTrainingPreset) -> Result<AppSettings> {
     catalog::save_brush_training_preset(preset).await
+}
+#[tauri::command]
+pub async fn set_gsplat_splat_cap(cap: GsplatSplatCap) -> Result<AppSettings> {
+    catalog::save_gsplat_splat_cap(cap).await
+}
+#[tauri::command]
+pub async fn set_training_backend(app: tauri::AppHandle, backend: TrainingBackend) -> Result<AppSettings> {
+    if backend == TrainingBackend::Gsplat && !engines::training::gsplat_runtime_healthy(&paths_for_app(&app).root).await {
+        return Err(SplatError::UnsupportedEngine(
+            "gsplat CUDA 实验运行时尚未安装或未通过健康检查；请改用 Brush。".into(),
+        ));
+    }
+    catalog::save_training_backend(backend).await
 }

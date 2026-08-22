@@ -4,6 +4,8 @@ import {
   setColmapBackend as setColmapBackendInvoke,
   setFfmpegHwAccel as setFfmpegHwAccelInvoke,
   setBrushTrainingPreset as setBrushTrainingPresetInvoke,
+  setGsplatSplatCap as setGsplatSplatCapInvoke,
+  setTrainingBackend as setTrainingBackendInvoke,
 } from "../lib/backend";
 import type {
   ColmapBackend,
@@ -11,6 +13,8 @@ import type {
   EngineStatus,
   FfmpegHwAccel,
   BrushTrainingPreset,
+  GsplatSplatCap,
+  TrainingBackend,
   FramePlan,
   PipelineEvent,
   PipelineResult,
@@ -48,6 +52,8 @@ interface AppState {
   setColmapBackend: (backend: ColmapBackend) => Promise<void>;
   setFfmpegHwAccel: (mode: FfmpegHwAccel) => Promise<void>;
   setBrushTrainingPreset: (preset: BrushTrainingPreset) => Promise<void>;
+  setGsplatSplatCap: (cap: GsplatSplatCap) => Promise<void>;
+  setTrainingBackend: (backend: TrainingBackend) => Promise<void>;
   downloadCudaColmap: () => Promise<void>;
   clearSettingsNotice: () => void;
   setPhase: (phase: RunPhase) => void;
@@ -125,6 +131,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!settings || settings.settings.brushTrainingPreset === preset) return;
     const next = await setBrushTrainingPresetInvoke(preset);
     set({ settings: { ...settings, settings: next }, settingsNotice: `Brush 训练预设已切换为 ${preset.toUpperCase()}。` });
+  },
+  setGsplatSplatCap: async (cap) => {
+    const { settings } = get();
+    if (!settings || settings.settings.gsplatSplatCap === cap) return;
+    const next = await setGsplatSplatCapInvoke(cap);
+    set({ settings: { ...settings, settings: next }, settingsNotice: `gsplat splat 上限已切换为 ${cap === "auto" ? "自动安全" : cap.toUpperCase()}。` });
+  },
+  setTrainingBackend: async (backend) => {
+    const { settings } = get();
+    if (!settings || settings.settings.trainingBackend === backend) return;
+    try {
+      const next = await setTrainingBackendInvoke(backend);
+      set({ settings: { ...settings, settings: next }, settingsNotice: `训练后端已切换为 ${backend === "brush" ? "Brush" : "gsplat CUDA"}。` });
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error), settingsNotice: "gsplat CUDA 尚未通过运行时健康检查，已保留 Brush。" });
+    }
   },
   downloadCudaColmap: async () => {
     set({ settingsNotice: "正在请求 CUDA COLMAP 状态…", error: null });

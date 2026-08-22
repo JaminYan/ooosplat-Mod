@@ -15,6 +15,8 @@ import type {
   EngineStatus,
   FfmpegHwAccel,
   BrushTrainingPreset,
+  GsplatSplatCap,
+  TrainingBackend,
   ProjectStatus,
   ProjectSummary,
   Quality,
@@ -229,6 +231,32 @@ function BrushTrainingPresetBlock() {
   return <div className="settings-block"><div className="settings-block-title">Brush 训练预设</div><p className="settings-block-hint">仅影响 Brush 训练，不改变 1 / 2 / 4 FPS 抽帧档位。</p><div className="backend-toggle" role="radiogroup" aria-label="Brush 训练预设">{options.map((option) => <button key={option.value} type="button" role="radio" aria-checked={current === option.value} className={current === option.value ? "backend-option selected" : "backend-option"} title={option.hint} disabled={store.phase === "running"} onClick={() => void store.setBrushTrainingPreset(option.value)}><span className="backend-text"><strong>{option.title}</strong><small>{option.hint}</small></span></button>)}</div></div>;
 }
 
+function TrainingBackendBlock() {
+  const store = useAppStore();
+  const settings = store.settings;
+  if (!settings) return null;
+  const current: TrainingBackend = settings.settings.trainingBackend;
+  const options: Array<{ value: TrainingBackend; title: string; hint: string; available: boolean }> = [
+    { value: "brush", title: "Brush（稳定，推荐）", hint: "默认后端；跨设备稳定回退。", available: true },
+    { value: "gsplat", title: "gsplat CUDA（实验）", hint: settings.gsplatAvailable ? "Python、CUDA 与 rasterization 健康检查已通过。" : "正在编译并验证 sm_120 CUDA 运行时；通过健康检查后才能选择。", available: settings.gsplatAvailable },
+  ];
+  return <div className="settings-block"><div className="settings-block-title">训练后端</div><p className="settings-block-hint">任务开始后锁定后端。gsplat 未通过 Python、CUDA 和 rasterization 三项检查前始终禁用。</p><div className="backend-toggle" role="radiogroup" aria-label="训练后端">{options.map((option) => <button key={option.value} type="button" role="radio" aria-checked={current === option.value} className={current === option.value ? "backend-option selected" : "backend-option"} title={option.hint} disabled={store.phase === "running" || !option.available} onClick={() => void store.setTrainingBackend(option.value)}><span className={`backend-badge ${option.available ? "ok" : "warn"}`}>{option.available ? "就绪" : "未就绪"}</span><span className="backend-text"><strong>{option.title}</strong><small>{option.hint}</small></span></button>)}</div></div>;
+}
+
+function GsplatSplatCapBlock() {
+  const store = useAppStore();
+  const settings = store.settings;
+  if (!settings || settings.settings.trainingBackend !== "gsplat") return null;
+  const current: GsplatSplatCap = settings.settings.gsplatSplatCap;
+  const options: Array<{ value: GsplatSplatCap; title: string; hint: string }> = [
+    { value: "auto", title: "自动安全（默认）", hint: "按质量档并受显存保护限制，最高 400 万。" },
+    { value: "1m", title: "100 万", hint: "模型体积优先；适合 8GB 显存或快速发布。" },
+    { value: "2m", title: "200 万", hint: "中等场景的手动硬上限。" },
+    { value: "4m", title: "400 万", hint: "仅作硬上限；收敛后会自动停止增殖，非质量承诺。" },
+  ];
+  return <div className="settings-block"><div className="settings-block-title">gsplat splat 上限</div><p className="settings-block-hint">MCMC 会在验证损失停滞后冻结增殖，并过滤透明无效 splat；上限不是目标数量。</p><div className="backend-toggle" role="radiogroup" aria-label="gsplat splat 上限">{options.map((option) => <button key={option.value} type="button" role="radio" aria-checked={current === option.value} className={current === option.value ? "backend-option selected" : "backend-option"} title={option.hint} disabled={store.phase === "running"} onClick={() => void store.setGsplatSplatCap(option.value)}><span className="backend-text"><strong>{option.title}</strong><small>{option.hint}</small></span></button>)}</div></div>;
+}
+
 function SettingsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const store = useAppStore();
   return (
@@ -240,6 +268,8 @@ function SettingsDrawer({ open, onClose }: { open: boolean; onClose: () => void 
       <div className="settings-drawer-body">
         <ColmapBackendBlock />
         <FfmpegHwAccelBlock />
+        <TrainingBackendBlock />
+        <GsplatSplatCapBlock />
         <BrushTrainingPresetBlock />
         {store.settingsNotice && (
           <div className="settings-notice">
@@ -372,7 +402,7 @@ export function App() {
         <div className="brand-lockup">
           <span className="brand-mark"><Aperture size={17} /></span>
           <span className="brand-name">OOO<span>Splat</span></span>
-          <span className="version-tag">LOCAL / 0.3 · MOD By Jamin</span>
+          <span className="version-tag">LOCAL / 0.45 · MOD By Jamin</span>
         </div>
         <div className="engine-summary">
           <span className={missingEngines.length ? "status-light warning" : "status-light"} />

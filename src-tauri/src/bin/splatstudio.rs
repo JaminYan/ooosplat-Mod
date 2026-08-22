@@ -115,6 +115,7 @@ async fn execute(cli: Cli) -> Result<()> {
                 ooo_splat::engines::ColmapBackend::Cpu,
                 FfmpegHwAccel::Off,
                 ooo_splat::presets::BrushTrainingPreset::A,
+                ooo_splat::engines::TrainingBackend::Brush,
                 |event| {
                     eprintln!(
                         "{:>6.2}% {:?}: {}",
@@ -123,7 +124,11 @@ async fn execute(cli: Cli) -> Result<()> {
                 },
             );
             let result = match projects_root {
-                Some(root) => runner.generate_for_diagnostics(&input, quality, &root).await?,
+                Some(root) => {
+                    runner
+                        .generate_for_diagnostics(&input, quality, &root)
+                        .await?
+                }
                 None => {
                     let root = ooo_splat::project::catalog::load_settings()
                         .await?

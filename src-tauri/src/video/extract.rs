@@ -22,10 +22,7 @@ pub async fn extract_uniform_frames(
     }
     tokio::fs::create_dir_all(output_directory).await?;
     let output_pattern = output_directory.join("frame_%06d.jpg");
-    let filter = format!(
-        "fps={:.8}",
-        plan.sampling_fps,
-    );
+    let filter = format!("fps={:.8}", plan.sampling_fps,);
     let args = vec![
         std::ffi::OsString::from("-hide_banner"),
         std::ffi::OsString::from("-y"),

@@ -26,16 +26,9 @@ pub enum ProcessStream {
 
 #[derive(Debug, Clone)]
 pub enum ProcessUpdate {
-    Started {
-        pid: Option<u32>,
-    },
-    Line {
-        stream: ProcessStream,
-        line: String,
-    },
-    Heartbeat {
-        elapsed_ms: u64,
-    },
+    Started { pid: Option<u32> },
+    Line { stream: ProcessStream, line: String },
+    Heartbeat { elapsed_ms: u64 },
 }
 
 pub type ProcessObserver = Arc<dyn Fn(ProcessUpdate) + Send + Sync + 'static>;
@@ -173,9 +166,7 @@ impl ProcessManager {
         let mut child = match guard.take() {
             Some(child) => child,
             None => {
-                return Err(SplatError::Process(
-                    "子进程句柄在等待之前被移除".into(),
-                ));
+                return Err(SplatError::Process("子进程句柄在等待之前被移除".into()));
             }
         };
         drop(guard);

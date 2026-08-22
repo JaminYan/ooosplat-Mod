@@ -10,6 +10,8 @@ export type ColmapBackend = "cpu" | "cuda";
  * `cuda`    – lock the decode path to NVIDIA's hardware decoder (NVDEC). */
 export type FfmpegHwAccel = "off" | "auto" | "d3d11va" | "cuda";
 export type BrushTrainingPreset = "a" | "b" | "c";
+export type GsplatSplatCap = "auto" | "1m" | "2m" | "4m";
+export type TrainingBackend = "brush" | "gsplat";
 export interface EngineStatus {
   kind: EngineKind;
   path: string;
@@ -27,6 +29,8 @@ export interface AppSettingsLike {
   colmapBackend: ColmapBackend;
   ffmpegHwAccel: FfmpegHwAccel;
   brushTrainingPreset: BrushTrainingPreset;
+  trainingBackend: TrainingBackend;
+  gsplatSplatCap: GsplatSplatCap;
 }
 export interface EffectiveSettings {
   settings: AppSettingsLike;
@@ -34,6 +38,7 @@ export interface EffectiveSettings {
   colmapBackend: ColmapBackend;
   cpuColmap: EngineStatus | null;
   cudaColmap: EngineStatus | null;
+  gsplatAvailable: boolean;
 }
 export interface VideoInfo {
   duration: number;

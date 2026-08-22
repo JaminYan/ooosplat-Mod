@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "generatedAt": "2026-08-14",
+  "generatedAt": "2026-08-22",
   "engines": [
     {
       "name": "FFmpeg / FFprobe",
@@ -22,9 +22,9 @@
     },
     {
       "name": "COLMAP (CPU/no-CUDA)",
-      "releaseTag": "4.0.4",
+      "releaseTag": "4.1.1",
       "actualVersion": "4.1.0.dev0, commit 5b76f53, 2026-04-27, without CUDA",
-      "sourceUrl": "https://github.com/colmap/colmap/releases/download/4.0.4/colmap-x64-windows-nocuda.zip",
+      "sourceUrl": "https://github.com/colmap/colmap/releases/download/4.1.1/colmap-x64-windows-nocuda.zip",
       "archiveSha256": "FAF1247D2EC90933AA8BD003709790ABF0211CDC132CCEEC4C831718F2E0895A",
       "license": "BSD-3-Clause",
       "licenseFiles": [
@@ -41,9 +41,9 @@
     {
       "name": "COLMAP (CUDA)",
       "optional": true,
-      "releaseTag": "4.0.4",
-      "actualVersion": "4.1.0.dev0, commit 5b76f53, 2026-04-27, with CUDA",
-      "sourceUrl": "https://github.com/colmap/colmap/releases/download/4.0.4/colmap-x64-windows-cuda.zip",
+      "releaseTag": "4.1.1",
+      "actualVersion": "4.1.1, commit a0d785f, 2026-07-17, with CUDA",
+      "sourceUrl": "https://github.com/colmap/colmap/releases/download/4.1.1/colmap-x64-windows-cuda.zip",
       "archiveSha256": "B06064E7E4BD34F5B4EF71B442D3537D95D57C666DBEC5A3B475902CCD832B9B",
       "license": "BSD-3-Clause",
       "licenseFiles": [
@@ -79,5 +79,8 @@
     { "path": "engines/ffmpeg/ffprobe.exe", "sha256": "08AE7637A339009A23BA469AAFC282A16A98E02B2999E14EC1A6C1198FD77221" },
     { "path": "engines/colmap/bin/colmap.exe", "sha256": "4358DF3C6CA10B1ED0E6F8CF1CBBEDBA637FA2559DB7AA59B34D84AA44515ADE" },
     { "path": "engines/brush/brush_app.exe", "sha256": "37E46CBF808B9983DD15A5F9A25328DBE43E7E06D53C4F59FBEAEB10E3A5B34A" }
+  ],
+  "optionalFiles": [
+    { "path": "engines/colmap-cuda/bin/colmap.exe", "sha256": "31D80701163A42F5EE17450530D645847916845E1C0EF174C927D63125015C7A" }
   ]
 }

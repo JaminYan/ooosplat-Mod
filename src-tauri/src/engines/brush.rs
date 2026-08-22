@@ -21,7 +21,12 @@ pub fn require_verified_cli(executable: &Path) -> Result<()> {
 
 pub fn open_viewer(executable: &Path, source: &Path) -> Result<()> {
     require_verified_cli(executable)?;
-    if source.extension().is_none_or(|ext| !ext.eq_ignore_ascii_case("ply")) { return Err(SplatError::InvalidPath(source.to_path_buf())); }
+    if source
+        .extension()
+        .is_none_or(|ext| !ext.eq_ignore_ascii_case("ply"))
+    {
+        return Err(SplatError::InvalidPath(source.to_path_buf()));
+    }
     // Loading a PLY alone may run the CLI without opening a window. Brush's
     // explicit flag guarantees that the native viewer is spawned.
     let mut command = Command::new(executable);
@@ -29,18 +34,47 @@ pub fn open_viewer(executable: &Path, source: &Path) -> Result<()> {
     if let Some(parent) = source.parent() {
         command.current_dir(parent);
     }
-    command.spawn().map_err(|e| SplatError::Process(format!("无法启动 Brush 查看器：{e}")))?;
+    command
+        .spawn()
+        .map_err(|e| SplatError::Process(format!("无法启动 Brush 查看器：{e}")))?;
     Ok(())
 }
 
 pub fn package_colmap_dataset(frames: &Path, model: &Path, output: &Path) -> Result<()> {
-    for name in ["cameras.bin", "images.bin", "points3D.bin"] { if !model.join(name).is_file() { return Err(SplatError::Process(format!("COLMAP 模型缺少 {name}"))); } }
+    for name in ["cameras.bin", "images.bin", "points3D.bin"] {
+        if !model.join(name).is_file() {
+            return Err(SplatError::Process(format!("COLMAP 模型缺少 {name}")));
+        }
+    }
     let file = File::create(output)?;
     let mut zip = zip::ZipWriter::new(file);
-    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for entry in std::fs::read_dir(frames)? { let path = entry?.path(); if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg")) { let name = path.file_name().unwrap().to_string_lossy(); zip.start_file(format!("images/{name}"), options).map_err(|e| SplatError::Process(e.to_string()))?; let mut input = File::open(path)?; std::io::copy(&mut input, &mut zip)?; } }
-    for entry in std::fs::read_dir(model)? { let path = entry?.path(); if path.is_file() { let name = path.file_name().unwrap().to_string_lossy(); zip.start_file(format!("sparse/0/{name}"), options).map_err(|e| SplatError::Process(e.to_string()))?; let mut input = File::open(path)?; std::io::copy(&mut input, &mut zip)?; } }
-    zip.finish().map_err(|e| SplatError::Process(e.to_string()))?;
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for entry in std::fs::read_dir(frames)? {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jpg"))
+        {
+            let name = path.file_name().unwrap().to_string_lossy();
+            zip.start_file(format!("images/{name}"), options)
+                .map_err(|e| SplatError::Process(e.to_string()))?;
+            let mut input = File::open(path)?;
+            std::io::copy(&mut input, &mut zip)?;
+        }
+    }
+    for entry in std::fs::read_dir(model)? {
+        let path = entry?.path();
+        if path.is_file() {
+            let name = path.file_name().unwrap().to_string_lossy();
+            zip.start_file(format!("sparse/0/{name}"), options)
+                .map_err(|e| SplatError::Process(e.to_string()))?;
+            let mut input = File::open(path)?;
+            std::io::copy(&mut input, &mut zip)?;
+        }
+    }
+    zip.finish()
+        .map_err(|e| SplatError::Process(e.to_string()))?;
     Ok(())
 }
 
@@ -49,6 +83,31 @@ pub async fn train(
     dataset: &Path,
     output_directory: &Path,
     preset: QualityPreset,
+    log_path: PathBuf,
+    manager: &ProcessManager,
+    observer: Option<ProcessObserver>,
+) -> Result<PathBuf> {
+    train_with_params(
+        executable,
+        dataset,
+        output_directory,
+        preset.brush_iterations,
+        preset.brush_max_resolution,
+        preset.brush_max_splats,
+        log_path,
+        manager,
+        observer,
+    )
+    .await
+}
+
+pub async fn train_with_params(
+    executable: &Path,
+    dataset: &Path,
+    output_directory: &Path,
+    total_steps: u32,
+    max_resolution: u32,
+    max_splats: u32,
     log_path: PathBuf,
     manager: &ProcessManager,
     observer: Option<ProcessObserver>,
@@ -63,13 +122,13 @@ pub async fn train(
             executable: executable.to_path_buf(),
             args: vec![
                 OsString::from("--total-steps"),
-                preset.brush_iterations.to_string().into(),
+                total_steps.to_string().into(),
                 OsString::from("--max-resolution"),
-                preset.brush_max_resolution.to_string().into(),
+                max_resolution.to_string().into(),
                 OsString::from("--max-splats"),
-                preset.brush_max_splats.to_string().into(),
+                max_splats.to_string().into(),
                 OsString::from("--export-every"),
-                preset.brush_iterations.to_string().into(),
+                total_steps.to_string().into(),
                 OsString::from("--export-path"),
                 output_directory.into(),
                 OsString::from("--export-name"),
