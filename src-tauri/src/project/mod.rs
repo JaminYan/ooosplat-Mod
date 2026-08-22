@@ -4,6 +4,6 @@ mod manager;
 pub use manager::*;
 
 pub use crate::pipeline::{
-    FrameState, PipelineStateFile, ProjectMetadata, ProjectOutput, ProjectPaths, ProjectStatus,
-    PROJECT_APP_ID,
+    FrameState, PipelineStateFile, PipelineTimings, ProjectMetadata, ProjectOutput, ProjectPaths,
+    ProjectStatus, PROJECT_APP_ID,
 };

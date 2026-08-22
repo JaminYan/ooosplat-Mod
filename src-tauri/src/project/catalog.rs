@@ -1,18 +1,18 @@
+use crate::{
+    engines::{ColmapBackend, EngineStatus, FfmpegHwAccel, TrainingBackend},
+    error::{Result, SplatError},
+    presets::{BrushTrainingPreset, GsplatSplatCap},
+    project::{manager::atomic_write_json, ProjectMetadata, ProjectStatus, PROJECT_APP_ID},
+    reconstruction::ply::inspect_gaussian_ply,
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use crate::{
-    engines::{ColmapBackend, EngineStatus, FfmpegHwAccel},
-    presets::BrushTrainingPreset,
-    error::{Result, SplatError},
-    project::{manager::atomic_write_json, ProjectMetadata, ProjectStatus, PROJECT_APP_ID},
-    reconstruction::ply::inspect_gaussian_ply,
-};
-const CURRENT_SETTINGS_SCHEMA: u32 = 3;
+const CURRENT_SETTINGS_SCHEMA: u32 = 6;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -26,6 +26,10 @@ pub struct AppSettings {
     pub ffmpeg_hw_accel: FfmpegHwAccel,
     #[serde(default)]
     pub brush_training_preset: BrushTrainingPreset,
+    #[serde(default)]
+    pub training_backend: TrainingBackend,
+    #[serde(default)]
+    pub gsplat_splat_cap: GsplatSplatCap,
 }
 impl Default for AppSettings {
     fn default() -> Self {
@@ -35,6 +39,8 @@ impl Default for AppSettings {
             colmap_backend: ColmapBackend::Cuda,
             ffmpeg_hw_accel: FfmpegHwAccel::Off,
             brush_training_preset: BrushTrainingPreset::A,
+            training_backend: TrainingBackend::Brush,
+            gsplat_splat_cap: GsplatSplatCap::Auto,
         }
     }
 }
@@ -46,6 +52,7 @@ pub struct EffectiveSettings {
     pub colmap_backend: ColmapBackend,
     pub cpu_colmap: Option<EngineStatus>,
     pub cuda_colmap: Option<EngineStatus>,
+    pub gsplat_available: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,7 +112,18 @@ pub async fn load_settings() -> Result<AppSettings> {
     let path = settings_path()?;
     if path.is_file() {
         if let Ok(bytes) = tokio::fs::read(&path).await {
-            if let Ok(value) = serde_json::from_slice::<AppSettings>(&bytes) {
+            if let Ok(mut value) = serde_json::from_slice::<AppSettings>(&bytes) {
+                // Deserialize defaults preserve old files, but keep the persisted schema honest
+                // so the next settings write records the explicit Brush training default.
+                if value.schema_version < 4 {
+                    value.schema_version = CURRENT_SETTINGS_SCHEMA;
+                    value.training_backend = TrainingBackend::Brush;
+                } else if value.schema_version < CURRENT_SETTINGS_SCHEMA {
+                    value.schema_version = CURRENT_SETTINGS_SCHEMA;
+                    // v0.45 resets the default choice to the stable backend.
+                    // A user can still explicitly select gsplat again afterwards.
+                    value.training_backend = TrainingBackend::Brush;
+                }
                 return Ok(value);
             }
             // Older files: schema_version=1 has only projects_root; schema_version=2 has the
@@ -131,6 +149,8 @@ pub async fn load_settings() -> Result<AppSettings> {
                         colmap_backend,
                         ffmpeg_hw_accel: FfmpegHwAccel::Off,
                         brush_training_preset: BrushTrainingPreset::A,
+                        training_backend: TrainingBackend::Brush,
+                        gsplat_splat_cap: GsplatSplatCap::Auto,
                     });
                 }
             }
@@ -142,6 +162,8 @@ pub async fn load_settings() -> Result<AppSettings> {
         colmap_backend: ColmapBackend::Cuda,
         ffmpeg_hw_accel: FfmpegHwAccel::Off,
         brush_training_preset: BrushTrainingPreset::A,
+        training_backend: TrainingBackend::Brush,
+        gsplat_splat_cap: GsplatSplatCap::Auto,
     })
 }
 pub async fn save_projects_root(root: PathBuf) -> Result<AppSettings> {
@@ -166,6 +188,18 @@ pub async fn save_ffmpeg_hw_accel(mode: FfmpegHwAccel) -> Result<AppSettings> {
 pub async fn save_brush_training_preset(preset: BrushTrainingPreset) -> Result<AppSettings> {
     let mut settings = load_settings().await?;
     settings.brush_training_preset = preset;
+    persist(&settings).await?;
+    Ok(settings)
+}
+pub async fn save_training_backend(backend: TrainingBackend) -> Result<AppSettings> {
+    let mut settings = load_settings().await?;
+    settings.training_backend = backend;
+    persist(&settings).await?;
+    Ok(settings)
+}
+pub async fn save_gsplat_splat_cap(cap: GsplatSplatCap) -> Result<AppSettings> {
+    let mut settings = load_settings().await?;
+    settings.gsplat_splat_cap = cap;
     persist(&settings).await?;
     Ok(settings)
 }
@@ -210,7 +244,10 @@ pub async fn register_project(id: Uuid, path: &Path) -> Result<()> {
 }
 pub async fn validate_registered_final_ply(source: &Path) -> Result<PathBuf> {
     let source = std::fs::canonicalize(source)?;
-    if source.extension().is_none_or(|extension| !extension.eq_ignore_ascii_case("ply")) {
+    if source
+        .extension()
+        .is_none_or(|extension| !extension.eq_ignore_ascii_case("ply"))
+    {
         return Err(SplatError::InvalidPath(source));
     }
     let index = load_index().await?;
@@ -219,12 +256,16 @@ pub async fn validate_registered_final_ply(source: &Path) -> Result<PathBuf> {
             Ok(path) => path,
             Err(_) => continue,
         };
-        let recorded = tokio::fs::read(root.join("project.json")).await.ok()
+        let recorded = tokio::fs::read(root.join("project.json"))
+            .await
+            .ok()
             .and_then(|bytes| serde_json::from_slice::<ProjectMetadata>(&bytes).ok())
             .and_then(|metadata| metadata.output.map(|output| output.final_ply));
         let direct = root.join("final.ply");
         let legacy = root.join("output").join("final.ply");
-        if recorded.into_iter().chain([direct, legacy])
+        if recorded
+            .into_iter()
+            .chain([direct, legacy])
             .into_iter()
             .filter_map(|path| std::fs::canonicalize(path).ok())
             .any(|path| path == source)
@@ -288,7 +329,10 @@ pub async fn get_overview() -> Result<ProjectOverview> {
 async fn summarize_project(project: &Path) -> Result<ProjectSummary> {
     let bytes = tokio::fs::read(project.join("project.json")).await?;
     let mut metadata: ProjectMetadata = serde_json::from_slice(&bytes)?;
-    let recorded_ply = metadata.output.as_ref().map(|output| output.final_ply.clone());
+    let recorded_ply = metadata
+        .output
+        .as_ref()
+        .map(|output| output.final_ply.clone());
     let new_ply = project.join("final.ply");
     let legacy_ply = project.join("output").join("final.ply");
     let final_ply = if recorded_ply.as_ref().is_some_and(|path| path.is_file()) {

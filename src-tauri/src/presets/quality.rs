@@ -3,14 +3,69 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum BrushTrainingPreset { #[default] A, B, C }
+pub enum BrushTrainingPreset {
+    #[default]
+    A,
+    B,
+    C,
+}
+
+/// gsplat 的 cap 是内存/模型体积的硬上限，不是画质承诺。
+/// `Auto` 保留当前质量档的意图，但永不超过实验后端的 4M 安全上限。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GsplatSplatCap {
+    #[default]
+    Auto,
+    #[serde(rename = "1m")]
+    M1,
+    #[serde(rename = "2m")]
+    M2,
+    #[serde(rename = "4m")]
+    M4,
+}
+
+impl GsplatSplatCap {
+    pub fn limit(self, quality_cap: u32) -> u32 {
+        match self {
+            Self::Auto => quality_cap.min(4_000_000),
+            Self::M1 => 1_000_000,
+            Self::M2 => 2_000_000,
+            Self::M4 => 4_000_000,
+        }
+    }
+}
 
 impl BrushTrainingPreset {
     pub fn apply(self, mut preset: QualityPreset) -> QualityPreset {
         let (iterations, resolution, max_splats) = match self {
-            Self::A => (preset.brush_iterations, preset.brush_max_resolution.min(1920), match preset.target_sampling_fps as u32 { 1 => 1_500_000, 2 => 3_000_000, _ => 5_000_000 }),
-            Self::B => (preset.brush_iterations, preset.brush_max_resolution.min(1536), match preset.target_sampling_fps as u32 { 1 => 1_000_000, 2 => 2_000_000, _ => 3_000_000 }),
-            Self::C => (preset.brush_iterations.saturating_mul(3) / 2, preset.brush_max_resolution.min(1920), match preset.target_sampling_fps as u32 { 1 => 2_000_000, 2 => 5_000_000, _ => 8_000_000 }),
+            Self::A => (
+                preset.brush_iterations,
+                preset.brush_max_resolution.min(1920),
+                match preset.target_sampling_fps as u32 {
+                    1 => 1_500_000,
+                    2 => 3_000_000,
+                    _ => 5_000_000,
+                },
+            ),
+            Self::B => (
+                preset.brush_iterations,
+                preset.brush_max_resolution.min(1536),
+                match preset.target_sampling_fps as u32 {
+                    1 => 1_000_000,
+                    2 => 2_000_000,
+                    _ => 3_000_000,
+                },
+            ),
+            Self::C => (
+                preset.brush_iterations.saturating_mul(3) / 2,
+                preset.brush_max_resolution.min(1920),
+                match preset.target_sampling_fps as u32 {
+                    1 => 2_000_000,
+                    2 => 5_000_000,
+                    _ => 8_000_000,
+                },
+            ),
         };
         preset.brush_iterations = iterations;
         preset.brush_max_resolution = resolution;
@@ -74,19 +129,22 @@ impl Quality {
                 label: "快速".into(),
                 target_sampling_fps: 1.0,
                 brush_iterations: 7_000,
-                brush_max_resolution: 512, brush_max_splats: 1_500_000,
+                brush_max_resolution: 512,
+                brush_max_splats: 1_500_000,
             },
             Quality::Standard => QualityPreset {
                 label: "均衡".into(),
                 target_sampling_fps: 2.0,
                 brush_iterations: 15_000,
-                brush_max_resolution: 1024, brush_max_splats: 3_000_000,
+                brush_max_resolution: 1024,
+                brush_max_splats: 3_000_000,
             },
             Quality::High => QualityPreset {
                 label: "精细".into(),
                 target_sampling_fps: 4.0,
                 brush_iterations: 30_000,
-                brush_max_resolution: 1920, brush_max_splats: 5_000_000,
+                brush_max_resolution: 1920,
+                brush_max_splats: 5_000_000,
             },
         }
     }

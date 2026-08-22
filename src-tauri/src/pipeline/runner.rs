@@ -1,7 +1,11 @@
 use crate::{
     engines::{
-        self, brush, colmap, ffmpeg::extract_uniform_frames, ffprobe::probe_video, ColmapBackend,
-        EngineKind, EnginePaths, FfmpegHwAccel,
+        self, brush, colmap,
+        colmap::{ColmapComputeMode, ColmapFeatureOptions, ColmapMatchingOptions},
+        ffmpeg::extract_uniform_frames,
+        ffprobe::probe_video,
+        training::{self, TrainingBackend, TrainingRequest},
+        ColmapBackend, EngineKind, EnginePaths, FfmpegHwAccel,
     },
     error::{Result, SplatError},
     pipeline::{
@@ -19,12 +23,12 @@ use crate::{
         validator::{ReconstructionQuality, ReconstructionReport, ReconstructionValidator},
     },
     video::{
-        select_useful_frames_with_progress, FramePlan, FrameSelectionReport, FrameSelectionStrategy,
-        UniformRatioFrameSelection, VideoInfo,
+        select_useful_frames_parallel_with_progress, FramePlan, FrameSelectionReport,
+        FrameSelectionStrategy, UniformRatioFrameSelection, VideoInfo,
     },
 };
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -38,6 +42,9 @@ pub struct PreparedFrames {
     pub plan: FramePlan,
     pub extracted_frames: u64,
     pub selection: FrameSelectionReport,
+    pub probe_ms: u64,
+    pub extract_ms: u64,
+    pub select_ms: u64,
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,6 +131,8 @@ pub struct PipelineRunner {
     colmap_backend: ColmapBackend,
     ffmpeg_hw_accel: FfmpegHwAccel,
     brush_training_preset: crate::presets::BrushTrainingPreset,
+    gsplat_splat_cap: crate::presets::GsplatSplatCap,
+    training_backend: TrainingBackend,
     process_manager: ProcessManager,
     events: EventSink,
 }
@@ -133,6 +142,8 @@ impl PipelineRunner {
         colmap_backend: ColmapBackend,
         ffmpeg_hw_accel: FfmpegHwAccel,
         brush_training_preset: crate::presets::BrushTrainingPreset,
+        gsplat_splat_cap: crate::presets::GsplatSplatCap,
+        training_backend: TrainingBackend,
         emit: impl Fn(PipelineEvent) + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -140,6 +151,8 @@ impl PipelineRunner {
             colmap_backend,
             ffmpeg_hw_accel,
             brush_training_preset,
+            gsplat_splat_cap,
+            training_backend,
             process_manager: ProcessManager::new(),
             events: EventSink {
                 emit: Arc::new(emit),
@@ -185,7 +198,15 @@ impl PipelineRunner {
             ColmapBackend::Cuda => engines::require_cuda_colmap(&self.engines).await?,
         }
         colmap::require_verified_cli(self.colmap_executable())?;
-        brush::require_verified_cli(&self.engines.brush)
+        if self.training_backend == TrainingBackend::Brush {
+            brush::require_verified_cli(&self.engines.brush)
+        } else if engines::training::gsplat_runtime_healthy(&self.engines.root).await {
+            Ok(())
+        } else {
+            Err(SplatError::UnsupportedEngine(
+                "gsplat CUDA 实验运行时尚未安装或未通过健康检查；请改用 Brush。".into(),
+            ))
+        }
     }
     pub async fn prepare_frames(
         &self,
@@ -196,12 +217,14 @@ impl PipelineRunner {
     ) -> Result<PreparedFrames> {
         self.events
             .stage(PipelineStage::ProbingVideo, 0.0, "正在读取视频信息");
+        let probe_started = Instant::now();
         let video = probe_video(
             &self.engines.ffprobe,
             input,
             logs.map(|path| path.join("ffprobe.log")),
         )
         .await?;
+        let probe_ms = probe_started.elapsed().as_millis() as u64;
         self.events.stage(
             PipelineStage::ProbingVideo,
             1.0,
@@ -220,6 +243,7 @@ impl PipelineRunner {
         );
         self.events
             .stage(PipelineStage::ExtractingFrames, 0.0, "FFmpeg 开始提取画面");
+        let extract_started = Instant::now();
         let observer = self.process_observer(
             PipelineStage::ExtractingFrames,
             PipelineEngine::Ffmpeg,
@@ -237,6 +261,7 @@ impl PipelineRunner {
             Some(observer),
         )
         .await?;
+        let extract_ms = extract_started.elapsed().as_millis() as u64;
         self.events.stage(
             PipelineStage::ExtractingFrames,
             1.0,
@@ -247,22 +272,29 @@ impl PipelineRunner {
             0.0,
             "正在用 pHash 合并近重复画面，并保留清晰帧",
         );
+        let select_started = Instant::now();
         let events = self.events.clone();
-        let selection = select_useful_frames_with_progress(output, move |current, total| {
-            let stage_progress = current as f32 / total.max(1) as f32;
-            events.send(
-                PipelineStage::SelectingFrames,
-                Some(PipelineEngine::System),
-                EventKind::Progress,
-                EventLevel::Info,
-                Some(stage_progress),
-                false,
-                format!("正在筛选画面 {current} / {total}"),
-                Some(current),
-                Some(total),
-                Some("张"),
-            );
-        })?;
+        let selection_directory = output.to_path_buf();
+        let selection = tokio::task::spawn_blocking(move || {
+            select_useful_frames_parallel_with_progress(&selection_directory, move |current, total| {
+                let stage_progress = current as f32 / total.max(1) as f32;
+                events.send(
+                    PipelineStage::SelectingFrames,
+                    Some(PipelineEngine::System),
+                    EventKind::Progress,
+                    EventLevel::Info,
+                    Some(stage_progress),
+                    false,
+                    format!("正在并行筛选画面 {current} / {total}"),
+                    Some(current),
+                    Some(total),
+                    Some("张"),
+                );
+            })
+        })
+        .await
+        .map_err(|error| SplatError::Process(format!("帧筛选任务异常结束：{error}")))??;
+        let select_ms = select_started.elapsed().as_millis() as u64;
         self.events.stage(
             PipelineStage::SelectingFrames,
             1.0,
@@ -276,6 +308,9 @@ impl PipelineRunner {
             plan,
             extracted_frames,
             selection,
+            probe_ms,
+            extract_ms,
+            select_ms,
         })
     }
     pub async fn generate(
@@ -347,6 +382,9 @@ impl PipelineRunner {
         quality: Quality,
     ) -> Result<PipelineResult> {
         let mut state = PipelineStateFile::created(quality);
+        state.training_backend = self.training_backend;
+        metadata.training_backend = self.training_backend;
+        let total_started = Instant::now();
         let prepared = self
             .prepare_frames(
                 &metadata.source_path,
@@ -355,6 +393,9 @@ impl PipelineRunner {
                 Some(&paths.logs),
             )
             .await?;
+        metadata.timings.probe_ms = prepared.probe_ms;
+        metadata.timings.extract_ms = prepared.extract_ms;
+        metadata.timings.select_ms = prepared.select_ms;
         state.video = Some(prepared.video);
         let mut frames = FrameState::from(&prepared.plan);
         frames.extracted_frames = Some(prepared.extracted_frames);
@@ -363,9 +404,18 @@ impl PipelineRunner {
         state.frames = Some(frames);
         state.stage = PipelineStage::SelectingFrames;
         project_manager.write_state(&paths.state, &state).await?;
-        let database = paths.colmap.join("database.db");
-        let sparse = paths.colmap.join("sparse");
-        let colmap_log = paths.logs.join("colmap.log");
+        // Each backend owns its database and sparse output. This prevents a
+        // failed CUDA feature/matching run from ever contaminating a later CPU
+        // retry or a manually selected CPU run.
+        let attempt_name = match self.colmap_backend {
+            ColmapBackend::Cpu => "cpu",
+            ColmapBackend::Cuda => "cuda",
+        };
+        let attempt_root = paths.project.join("work").join("colmap-attempts").join(attempt_name);
+        tokio::fs::create_dir_all(&attempt_root).await?;
+        let database = attempt_root.join("database.db");
+        let sparse = attempt_root.join("sparse");
+        let colmap_log = attempt_root.join("colmap.log");
         // COLMAP 4.1.x 的 OptionManager 无法用相对路径（如 ../frames）解析
         // --image_path，`ExistsDir` 校验会直接失败。这里传入绝对路径；
         // COLMAP 4.1.1 的 bitmap loader 已能正确处理 UTF-8/宽字符绝对路径。
@@ -375,15 +425,21 @@ impl PipelineRunner {
             ColmapBackend::Cpu => "CPU",
             ColmapBackend::Cuda => "CUDA",
         };
+        let colmap_compute = match self.colmap_backend {
+            ColmapBackend::Cpu => ColmapComputeMode::Cpu,
+            ColmapBackend::Cuda => ColmapComputeMode::Cuda { gpu_index: -1 },
+        };
         self.events.stage(
             PipelineStage::ExtractingFeatures,
             0.0,
             format!("COLMAP 正在使用 {backend_label} 提取特征"),
         );
+        let phase_started = Instant::now();
         colmap::extract_features(
             &colmap_exe,
             &database,
             colmap_images,
+            ColmapFeatureOptions { compute: colmap_compute },
             colmap_log.clone(),
             &self.process_manager,
             Some(self.process_observer(
@@ -394,6 +450,7 @@ impl PipelineRunner {
             )),
         )
         .await?;
+        metadata.timings.colmap_features_ms = phase_started.elapsed().as_millis() as u64;
         state.stage = PipelineStage::ExtractingFeatures;
         state.features_complete = true;
         project_manager.write_state(&paths.state, &state).await?;
@@ -407,9 +464,11 @@ impl PipelineRunner {
             0.0,
             format!("COLMAP 正在进行 {backend_label} 顺序匹配"),
         );
+        let phase_started = Instant::now();
         colmap::match_sequential(
             &colmap_exe,
             &database,
+            ColmapMatchingOptions { compute: colmap_compute, overlap: 10 },
             colmap_log.clone(),
             &self.process_manager,
             Some(self.process_observer(
@@ -420,6 +479,7 @@ impl PipelineRunner {
             )),
         )
         .await?;
+        metadata.timings.colmap_matching_ms = phase_started.elapsed().as_millis() as u64;
         state.stage = PipelineStage::Matching;
         state.matching_complete = true;
         project_manager.write_state(&paths.state, &state).await?;
@@ -430,6 +490,7 @@ impl PipelineRunner {
         );
         self.events
             .stage(PipelineStage::Reconstructing, 0.0, "正在增量重建相机轨迹");
+        let phase_started = Instant::now();
         colmap::map(
             &colmap_exe,
             &database,
@@ -445,6 +506,7 @@ impl PipelineRunner {
             )),
         )
         .await?;
+        metadata.timings.colmap_mapping_ms = phase_started.elapsed().as_millis() as u64;
         state.stage = PipelineStage::Reconstructing;
         state.reconstruction_complete = true;
         project_manager.write_state(&paths.state, &state).await?;
@@ -478,47 +540,93 @@ impl PipelineRunner {
                 report.registered_images, report.input_images, report.points_3d
             ),
         );
-        let dataset = prepare_brush_dataset(&paths.brush, &paths.frames, &model).await?;
+        let phase_started = Instant::now();
+        training::prepare_standard_colmap_dataset(&paths.training_input, &paths.frames, &model)
+            .await?;
+        metadata.timings.training_input_ms = phase_started.elapsed().as_millis() as u64;
+        state.training_input_complete = true;
+        project_manager.write_state(&paths.state, &state).await?;
         let preset = self.brush_training_preset.apply(quality.preset());
+        let engine = match self.training_backend {
+            TrainingBackend::Brush => PipelineEngine::Brush,
+            TrainingBackend::Gsplat => PipelineEngine::Gsplat,
+        };
+        let backend_name = match self.training_backend {
+            TrainingBackend::Brush => "Brush",
+            TrainingBackend::Gsplat => "gsplat CUDA",
+        };
         self.events.send(
             PipelineStage::TrainingSplats,
-            Some(PipelineEngine::Brush),
+            Some(engine),
             EventKind::Stage,
             EventLevel::Info,
             None,
             true,
             format!(
-                "Brush GPU 训练开始 · {} iterations · 最大分辨率 {}",
+                "{backend_name} 训练开始 · {} iterations · 最大分辨率 {}",
                 preset.brush_iterations, preset.brush_max_resolution
             ),
             Some(0),
             Some(preset.brush_iterations as u64),
             Some("iterations"),
         );
-        let candidate = brush::train(
+        let phase_started = Instant::now();
+        let training_output = training::train(
+            self.training_backend,
             &self.engines.brush,
-            &dataset,
-            &paths.brush,
-            preset.clone(),
-            paths.logs.join("brush.log"),
+            &self.engines.root,
+            TrainingRequest {
+                dataset_root: paths.training_input.clone(),
+                output_directory: match self.training_backend {
+                    TrainingBackend::Brush => paths.brush.clone(),
+                    TrainingBackend::Gsplat => paths.gsplat.clone(),
+                },
+                total_steps: preset.brush_iterations,
+                max_resolution: preset.brush_max_resolution,
+                max_splats: match self.training_backend {
+                    TrainingBackend::Brush => preset.brush_max_splats,
+                    TrainingBackend::Gsplat => self.gsplat_splat_cap.limit(preset.brush_max_splats),
+                },
+                seed: 42,
+                log_path: paths.logs.join(match self.training_backend {
+                    TrainingBackend::Brush => "brush.log",
+                    TrainingBackend::Gsplat => "gsplat.log",
+                }),
+            },
             &self.process_manager,
             Some(self.process_observer(
                 PipelineStage::TrainingSplats,
-                PipelineEngine::Brush,
+                engine,
                 Some(preset.brush_iterations as u64),
-                ObserverMode::Brush,
+                match self.training_backend {
+                    TrainingBackend::Brush => ObserverMode::Brush,
+                    TrainingBackend::Gsplat => ObserverMode::Gsplat,
+                },
             )),
         )
         .await?;
+        metadata.timings.training_ms = phase_started.elapsed().as_millis() as u64;
+        let candidate = training_output.candidate_ply;
         state.stage = PipelineStage::TrainingSplats;
-        state.brush_complete = true;
+        // Keep the legacy field truthful for resumed projects; the selected
+        // backend is recorded separately in `training_backend`.
+        state.brush_complete = self.training_backend == TrainingBackend::Brush;
         project_manager.write_state(&paths.state, &state).await?;
-        self.events
-            .stage(PipelineStage::TrainingSplats, 1.0, "Brush 训练完成");
+        self.events.stage(
+            PipelineStage::TrainingSplats,
+            1.0,
+            format!("{backend_name} 训练完成"),
+        );
         self.events
             .stage(PipelineStage::Exporting, 0.0, "正在校验并发布 PLY");
+        let phase_started = Instant::now();
         let ply = inspect_gaussian_ply(&candidate)?;
-        let output_stem = metadata.source_path.file_stem().and_then(|value| value.to_str()).unwrap_or("splat");
+        metadata.timings.ply_validation_ms = phase_started.elapsed().as_millis() as u64;
+        let output_stem = metadata
+            .source_path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("splat");
         let final_ply = paths.project.join(format!("{output_stem}.ply"));
         tokio::fs::rename(&candidate, &final_ply).await?;
         state.stage = PipelineStage::Completed;
@@ -531,6 +639,7 @@ impl PipelineRunner {
         metadata.status = ProjectStatus::Completed;
         metadata.completed_at = Some(completed_at);
         metadata.duration_ms = Some(duration_ms);
+        metadata.timings.total_ms = total_started.elapsed().as_millis() as u64;
         let output = ProjectOutput {
             final_ply: final_ply.clone(),
             file_size: ply.file_size,
@@ -544,7 +653,17 @@ impl PipelineRunner {
         project_manager
             .write_metadata(&paths.metadata, metadata)
             .await?;
-        self.events.stage(PipelineStage::Exporting, 1.0, format!("{} 已发布", final_ply.file_name().and_then(|name| name.to_str()).unwrap_or("PLY")));
+        self.events.stage(
+            PipelineStage::Exporting,
+            1.0,
+            format!(
+                "{} 已发布",
+                final_ply
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("PLY")
+            ),
+        );
         self.events.stage(PipelineStage::Completed, 1.0, "任务完成");
         Ok(PipelineResult {
             project_id: metadata.id.to_string(),
@@ -580,26 +699,43 @@ impl PipelineRunner {
         Arc::new(move |update| match update {
             ProcessUpdate::Line { stream, line } => {
                 if let Some(progress) = parse_progress(&line, mode, total) {
-                    *stage_progress.lock().unwrap_or_else(|p| p.into_inner()) = (
-                        progress.0,
+                    *stage_progress.lock().unwrap_or_else(|p| p.into_inner()) =
+                        (progress.0, Some(progress.2), progress.3, progress.4.clone());
+                    events.send(
+                        stage,
+                        Some(engine),
+                        EventKind::Progress,
+                        EventLevel::Info,
+                        Some(progress.0),
+                        false,
+                        progress.1,
                         Some(progress.2),
                         progress.3,
-                        progress.4.clone(),
-                    );
-                    events.send(
-                        stage, Some(engine), EventKind::Progress, EventLevel::Info,
-                        Some(progress.0), false, progress.1, Some(progress.2), progress.3,
                         progress.4.as_deref(),
                     );
-                } else {
+                } else if is_user_visible_diagnostic(&line) {
+                    // External tools (especially COLMAP) emit verbose INFO lines
+                    // such as focal length and camera parameters. They remain in
+                    // the per-project log file, but the live UI is reserved for
+                    // meaningful progress and actionable failures.
                     let (progress, current, total, unit) = stage_progress
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .clone();
                     events.send(
-                        stage, Some(engine), EventKind::Log,
-                        match stream { crate::process::ProcessStream::Stderr => EventLevel::Warning, crate::process::ProcessStream::Stdout => EventLevel::Info },
-                        Some(progress), true, line, current, total, unit.as_deref(),
+                        stage,
+                        Some(engine),
+                        EventKind::Log,
+                        match stream {
+                            crate::process::ProcessStream::Stderr => EventLevel::Warning,
+                            crate::process::ProcessStream::Stdout => EventLevel::Info,
+                        },
+                        Some(progress),
+                        true,
+                        line,
+                        current,
+                        total,
+                        unit.as_deref(),
                     );
                 }
             }
@@ -609,14 +745,33 @@ impl PipelineRunner {
                     .unwrap_or_else(|p| p.into_inner())
                     .clone();
                 events.send(
-                    stage, Some(engine), EventKind::Heartbeat, EventLevel::Info,
-                    Some(progress), true, format!("仍在运行（已耗时 {} 秒）", elapsed_ms / 1000),
-                    current, total, unit.as_deref(),
+                    stage,
+                    Some(engine),
+                    EventKind::Heartbeat,
+                    EventLevel::Info,
+                    Some(progress),
+                    true,
+                    format!("仍在运行（已耗时 {} 秒）", elapsed_ms / 1000),
+                    current,
+                    total,
+                    unit.as_deref(),
                 );
             }
             ProcessUpdate::Started { .. } => {}
         })
     }
+}
+
+fn is_user_visible_diagnostic(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("ERROR")
+        || line.starts_with("Error")
+        || line.starts_with("error:")
+        || line.starts_with("fatal:")
+        // COLMAP/GLOG uses `Eyyyymmdd ...` for failures and `I...` for
+        // informational diagnostics. Never surface the latter in real time.
+        || (line.starts_with('E')
+            && line.as_bytes().get(1).is_some_and(|byte| byte.is_ascii_digit()))
 }
 pub fn default_engine_paths(engine_dir: Option<PathBuf>) -> EnginePaths {
     match engine_dir {
@@ -630,8 +785,18 @@ enum ObserverMode {
     BracketProgress,
     Mapper,
     Brush,
+    Gsplat,
 }
 type ProgressSample = (f32, String, u64, Option<u64>, Option<String>);
+
+#[derive(Deserialize)]
+struct GsplatProgressEvent {
+    event: String,
+    step: Option<u64>,
+    total: Option<u64>,
+    loss: Option<f64>,
+    splats: Option<u64>,
+}
 
 fn parse_progress(line: &str, mode: ObserverMode, total: Option<u64>) -> Option<ProgressSample> {
     match mode {
@@ -724,6 +889,48 @@ fn parse_progress(line: &str, mode: ObserverMode, total: Option<u64>) -> Option<
             }
             None
         }
+        ObserverMode::Gsplat => {
+            let event = serde_json::from_str::<GsplatProgressEvent>(line).ok()?;
+            if event.event != "progress" {
+                return None;
+            }
+            let (step, event_total) = (event.step?, event.total?);
+            if event_total == 0 || step > event_total {
+                return None;
+            }
+            let loss = event.loss.map(|value| format!(" · loss {value:.5}")).unwrap_or_default();
+            let splats = event.splats.map(|value| format!(" · {value} splats")).unwrap_or_default();
+            Some((
+                step as f32 / event_total as f32,
+                format!("gsplat 训练 {step}/{event_total}{loss}{splats}"),
+                step,
+                Some(event_total),
+                Some("iterations".into()),
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn parses_gsplat_jsonl_progress_for_live_ui() {
+        let line = r#"{"event":"progress","step":13700,"total":15000,"loss":0.01941635087132454,"splats":5920}"#;
+        let sample = parse_progress(line, ObserverMode::Gsplat, None).unwrap();
+        assert_eq!(sample.2, 13_700);
+        assert_eq!(sample.3, Some(15_000));
+        assert!(sample.1.contains("loss 0.01942"));
+        assert!(sample.1.contains("5920 splats"));
+    }
+
+    #[test]
+    fn hides_colmap_info_but_keeps_actionable_errors() {
+        assert!(!is_user_visible_diagnostic(
+            "I20260822 15:26:11.953427 24288 feature_extraction.cc:289] Focal Length: 2304.00px"
+        ));
+        assert!(is_user_visible_diagnostic("E20260822 15:26:12.0 mapper.cc:1] reconstruction failed"));
     }
 }
 fn best_sparse_model(frames: &Path, sparse_root: &Path) -> Result<(PathBuf, ReconstructionReport)> {
@@ -749,19 +956,4 @@ fn best_sparse_model(frames: &Path, sparse_root: &Path) -> Result<(PathBuf, Reco
         }
     }
     best.ok_or_else(|| SplatError::Process("稀疏重建没有可用子模型".into()))
-}
-async fn prepare_brush_dataset(
-    brush_dir: &Path,
-    frames_dir: &Path,
-    sparse_model: &Path,
-) -> Result<PathBuf> {
-    tokio::fs::create_dir_all(brush_dir).await?;
-    let dataset = brush_dir.join("dataset.zip");
-    let frames = frames_dir.to_path_buf();
-    let model = sparse_model.to_path_buf();
-    let output = dataset.clone();
-    tokio::task::spawn_blocking(move || brush::package_colmap_dataset(&frames, &model, &output))
-        .await
-        .map_err(|error| SplatError::Process(format!("Brush 数据集打包任务失败：{error}")))??;
-    Ok(dataset)
 }

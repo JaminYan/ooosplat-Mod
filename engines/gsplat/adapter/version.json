@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "status": "adapter-mcmc-regularized-vram-guard-smoke-passed",
+  "python": "3.12.0",
+  "pytorch": "2.11.0+cu130",
+  "pytorchCuda": "13.0",
+  "cudaToolkit": "13.2.51",
+  "torchCudaArchList": "12.0",
+  "gsplatVersion": "1.6.0",
+  "gsplatCommit": "90d7b4b349e379ccf9ee6a8cef76aa40f48bb32e",
+  "device": "NVIDIA GeForce RTX 5090 D v2",
+  "computeCapability": "12.0",
+  "buildLogs": [
+    "../gsplat-build.stdout.log",
+    "../gsplat-build-retry.stdout.log",
+    "../gsplat-build-retry.stderr.log"
+  ],
+  "notes": "PyTorch CUDA tensor, gsplat import, and 32x32 CUDA rasterization smokes passed on sm_120. Two-step synthetic and real COLMAP-input adapter runs emitted JSONL events and byte-accurate standard Gaussian PLY files. The native gsplat MCMC strategy was validated on the real input: 5,920 initial points grew to 6,216 at step 600. The adapter now reports detected VRAM, uses a 256--1024 MB GPU LRU image cache, applies configured/VRAM-safe caps (up to 4M), adds gsplat opacity and scale regularization (0.01 each), freezes densification after validation plateaus, and filters opacity <= 0.005 on export; on 24,454 MB it kept a 1,024 MB image cache. The isolated source includes CUDA 13.2 compatibility patches in Cameras.cuh and SphericalHarmonicsL1PlusCUDA.cu. Only core 3DGS, Adam, and relocation modules are built; the unrelated experimental renderer is disabled. Full-length real-project and Brush-viewer acceptance remain required."
+}

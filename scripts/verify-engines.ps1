@@ -37,6 +37,9 @@ foreach ($engine in $manifest.engines) {
 foreach ($item in $manifest.requiredFiles) {
   Assert-Sha256 "required file '$($item.path)'" $item.sha256
 }
+foreach ($item in @($manifest.optionalFiles)) {
+  Assert-Sha256 "optional file '$($item.path)'" $item.sha256
+}
 
 foreach ($item in $manifest.requiredFiles) {
   $path = Join-Path $workspace $item.path
@@ -76,6 +79,30 @@ if (Test-Path -LiteralPath $cudaColmapDir) {
   if ($cudaExit -ne 0) { throw "Bundled CUDA COLMAP help failed with exit code $cudaExit" }
   if ($cudaHelp -notmatch '(?i)with CUDA|cuda support: yes') {
     throw 'Bundled CUDA COLMAP did not advertise GPU/CUDA support.'
+  }
+  foreach ($flag in '--FeatureExtraction.use_gpu','--FeatureExtraction.gpu_index') {
+    if ($cudaHelp -notmatch [regex]::Escape($flag)) { throw "Bundled CUDA COLMAP is missing $flag" }
+  }
+  $savedPreference = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $cudaMatcherHelp = & $cudaColmap sequential_matcher -h 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw 'Bundled CUDA COLMAP sequential_matcher help failed.' }
+  $ErrorActionPreference = $savedPreference
+  foreach ($flag in '--FeatureMatching.use_gpu','--FeatureMatching.gpu_index') {
+    if ($cudaMatcherHelp -notmatch [regex]::Escape($flag)) { throw "Bundled CUDA COLMAP matcher is missing $flag" }
+  }
+  $ErrorActionPreference = 'Continue'
+  $cudaMapperHelp = & $cudaColmap mapper -h 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw 'Bundled CUDA COLMAP mapper help failed.' }
+  $ErrorActionPreference = $savedPreference
+  if ($cudaMapperHelp -notmatch [regex]::Escape('--Mapper.ba_local_backend')) {
+    throw 'Bundled CUDA COLMAP mapper is missing the bundle-adjustment backend option.'
+  }
+  foreach ($item in @($manifest.optionalFiles | Where-Object { $_.path.Replace('\', '/').StartsWith('engines/colmap-cuda/', [System.StringComparison]::OrdinalIgnoreCase) })) {
+    $path = Join-Path $workspace $item.path
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing optional CUDA engine file: $($item.path)" }
+    $actual = Get-Sha256Hex $path
+    if ($actual -ne $item.sha256) { throw "Hash mismatch for optional CUDA file $($item.path): $actual" }
   }
   Write-Host "Verified optional CUDA COLMAP at $cudaColmap"
 }

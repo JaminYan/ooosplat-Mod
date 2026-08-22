@@ -9,6 +9,8 @@ import type {
   EngineStatus,
   FfmpegHwAccel,
   BrushTrainingPreset,
+  GsplatSplatCap,
+  TrainingBackend,
   FramePlan,
   PipelineEvent,
   PipelineResult,
@@ -54,6 +56,12 @@ export async function setFfmpegHwAccel(mode: FfmpegHwAccel): Promise<AppSettings
 }
 export async function setBrushTrainingPreset(preset: BrushTrainingPreset): Promise<AppSettingsLike> {
   return invoke("set_brush_training_preset", { preset }) as Promise<AppSettingsLike>;
+}
+export async function setTrainingBackend(backend: TrainingBackend): Promise<AppSettingsLike> {
+  return invoke("set_training_backend", { backend }) as Promise<AppSettingsLike>;
+}
+export async function setGsplatSplatCap(cap: GsplatSplatCap): Promise<AppSettingsLike> {
+  return invoke("set_gsplat_splat_cap", { cap }) as Promise<AppSettingsLike>;
 }
 
 /**

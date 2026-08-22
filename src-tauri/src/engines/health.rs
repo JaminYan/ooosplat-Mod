@@ -11,10 +11,20 @@ use crate::{
 };
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ColmapBackend { Cpu, #[default] Cuda }
+pub enum ColmapBackend {
+    Cpu,
+    #[default]
+    Cuda,
+}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum FfmpegHwAccel { #[default] Off, Auto, D3d11va, Cuda }
+pub enum FfmpegHwAccel {
+    #[default]
+    Off,
+    Auto,
+    D3d11va,
+    Cuda,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -74,7 +84,11 @@ impl EnginePaths {
             .map(|path| path.join("engines"))
             .into_iter()
             .chain(current.ancestors().map(|path| path.join("engines")))
-            .chain(std::iter::once(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("engines")));
+            .chain(std::iter::once(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join("engines"),
+            ));
         let root = candidates
             .find(|path| path.is_dir())
             .unwrap_or_else(|| current.join("engines"));
@@ -91,7 +105,13 @@ impl EnginePaths {
         );
         vec![ffmpeg, ffprobe, colmap, cuda, brush]
     }
-    pub fn colmap_for(&self, backend: ColmapBackend) -> &Path { if backend == ColmapBackend::Cuda { &self.colmap_cuda } else { &self.colmap } }
+    pub fn colmap_for(&self, backend: ColmapBackend) -> &Path {
+        if backend == ColmapBackend::Cuda {
+            &self.colmap_cuda
+        } else {
+            &self.colmap
+        }
+    }
 }
 
 fn missing(kind: EngineKind, path: &Path) -> EngineStatus {
@@ -236,7 +256,14 @@ async fn check_colmap(path: &Path) -> EngineStatus {
         detail,
     }
 }
-pub async fn require_cuda_colmap(paths: &EnginePaths) -> Result<()> { let status = check_colmap(&paths.colmap_cuda).await; if status.cuda_available == Some(true) && status.can_start { Ok(()) } else { Err(crate::error::SplatError::UnsupportedEngine(status.detail)) } }
+pub async fn require_cuda_colmap(paths: &EnginePaths) -> Result<()> {
+    let status = check_colmap(&paths.colmap_cuda).await;
+    if status.cuda_available == Some(true) && status.can_start {
+        Ok(())
+    } else {
+        Err(crate::error::SplatError::UnsupportedEngine(status.detail))
+    }
+}
 
 fn runtime_contains_cuda(directory: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(directory) else {

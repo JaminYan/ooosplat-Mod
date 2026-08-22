@@ -4,8 +4,8 @@ use std::{
 };
 
 use crate::{
-    error::{Result, SplatError},
     engines::FfmpegHwAccel,
+    error::{Result, SplatError},
     process::{ProcessManager, ProcessObserver, ProcessSpec},
     video::FramePlan,
 };
@@ -50,9 +50,15 @@ pub async fn extract_uniform_frames(
     ];
     match hw_accel {
         FfmpegHwAccel::Off => {}
-        FfmpegHwAccel::Auto => { args.extend([OsString::from("-hwaccel"), OsString::from("auto")]); }
-        FfmpegHwAccel::D3d11va => { args.extend([OsString::from("-hwaccel"), OsString::from("d3d11va")]); }
-        FfmpegHwAccel::Cuda => { args.extend([OsString::from("-hwaccel"), OsString::from("cuda")]); }
+        FfmpegHwAccel::Auto => {
+            args.extend([OsString::from("-hwaccel"), OsString::from("auto")]);
+        }
+        FfmpegHwAccel::D3d11va => {
+            args.extend([OsString::from("-hwaccel"), OsString::from("d3d11va")]);
+        }
+        FfmpegHwAccel::Cuda => {
+            args.extend([OsString::from("-hwaccel"), OsString::from("cuda")]);
+        }
     }
     args.extend([
         OsString::from("-i"),
