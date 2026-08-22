@@ -80,6 +80,24 @@ npm run setup:engines:optional
 npm run tauri -- dev
 ```
 
+### gsplat CUDA 双包安装
+
+基础 NSIS 安装包默认仅包含 Brush 等核心引擎。gsplat CUDA Python 运行时约 3 GB，超过 NSIS 单安装包的可靠容量，须作为独立运行时包分发，且不应提交到 Git。
+
+发布者在已验证本机 CUDA 运行时后执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\package-gsplat-runtime.ps1
+```
+
+生成的 ZIP 位于 `.tmp\runtime-packages`，不含 `engines\gsplat\source` 或构建日志。用户先安装基础包，再解压 ZIP 并运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-gsplat-runtime.ps1
+```
+
+脚本会请求 Windows 管理员权限，识别 OOOSplat 的 `engines` 或 `resources\engines` 布局后安装 `gsplat`，并将既有运行时改名备份而不删除。完成后重新启动应用，设置页的 gsplat CUDA 状态会重新健康检查。
+
 常用校验与构建命令：
 
 ```powershell
