@@ -115,6 +115,7 @@ async fn execute(cli: Cli) -> Result<()> {
                 ooo_splat::engines::ColmapBackend::Cpu,
                 FfmpegHwAccel::Off,
                 ooo_splat::presets::BrushTrainingPreset::A,
+                ooo_splat::presets::GsplatSplatCap::Auto,
                 ooo_splat::engines::TrainingBackend::Brush,
                 |event| {
                     eprintln!(
