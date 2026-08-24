@@ -4,6 +4,8 @@ Windows 本地视频转 3D Gaussian Splatting 桌面应用。选择 MP4/MOV 视�
 
 > MOD By Jamin。项目基于 [ooolabdev/ooosplat](https://github.com/ooolabdev/ooosplat) 的桌面流水线继续演进；不会上传视频或训练数据。
 
+因git 和主文档的历史遗漏混乱，导致无法和主项目合并，后续更新会考虑单独更新，而不做主文档的fork。现在分支codex/CASPAR 已经增加了CASPAR支持，测试通过。后续开发正在全面转为模型生成质量的提高。
+
 ## 相对原项目的升级
 
 | 能力 | 本地升级内容 |
