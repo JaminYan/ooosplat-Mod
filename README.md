@@ -1,8 +1,21 @@
-# OOOSplat 本地升级版 0.46
+# OOOSplat 本地升级版 0.47
 
 Windows 本地视频转 3D Gaussian Splatting 桌面应用。选择 MP4/MOV 视频后，应用在本机完成抽帧、COLMAP 稀疏重建与训练，并生成标准 Gaussian PLY。默认训练后端为 Brush；gsplat CUDA 是通过运行时健康检查后才可选的实验后端。
 
 > MOD By Jamin。项目基于 [ooolabdev/ooosplat](https://github.com/ooolabdev/ooosplat) 的桌面流水线继续演进；不会上传视频或训练数据。
+
+当前进度快照
+
+| 模块 | 当前状态 | 证据与边界 |
+|---|---|---|
+| 帧筛选与候选帧控制 | 已实施 | Rayon 并行 pHash/Laplacian、近重复合并、清晰度保留；自适应 SfM 抽帧已接入运行时，真实素材质量闭环仍待验收 |
+| COLMAP 4.1.1 | 已接入 | CPU/no-CUDA、官方 CUDA 与 CASPAR CUDA 引擎可切换；manifest/参数校验已具备，仍需在目标机器现场复核 DLL、驱动和 CUDA SIFT |
+| CASPAR CUDA | 已接入实验路径 | 中大型任务可使用 CASPAR 全局 BA，失败时保留独立 attempt 并回退 Ceres；当前不宣称默认后端或所有素材均有同等收益 |
+| Brush | 稳定默认后端 | 保持原有兼容路径、数据集 ZIP 和查看器工作流 |
+| gsplat CUDA | 可选实验后端 | 独立 Python/CUDA 运行时、三级健康检查、显存 LRU 和 splat 上限已接入；完整 Brush/gsplat 质量与端到端速度基准仍待完成 |
+| UI 与可观测性 | 已实施 | 设置抽屉、后端状态、阶段进度、日志、健康检查和历史任务查看入口已接入 |
+| 测试 | 部分通过 | 权限/锁阻塞已解除；已记录 Rust 18/18，前端曾有 3 通过、1 个进度状态断言失败，需在清理后重新跑完整套件 |
+| 项目清理与备份 | 已完成 | 外部备份位于 `A:\project\backup\Splat Back`；本地已移除临时 Cargo、vcpkg 缓存、Debug 中间产物和 Python/Node 缓存，保留引擎、发行构建产物、Git 与 `.backup`
 
 ## 相对原项目的升级
 
