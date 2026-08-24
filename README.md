@@ -14,7 +14,7 @@ Windows 本地视频转 3D Gaussian Splatting 桌面应用。选择 MP4/MOV 视�
 | gsplat CUDA | 可选实验后端 | 独立 Python/CUDA 运行时、三级健康检查、显存 LRU 和 splat 上限已接入；完整 Brush/gsplat 质量与端到端速度基准仍待完成 |
 | UI 与可观测性 | 已实施 | 设置抽屉、后端状态、阶段进度、日志、健康检查和历史任务查看入口已接入 |
 | 测试 | 部分通过 | 权限/锁阻塞已解除；已记录 Rust 18/18，前端曾有 3 通过、1 个进度状态断言失败，需在清理后重新跑完整套件 |
-| 项目清理与备份 | 已完成 | 外部备份位于 `A:\project\backup\Splat Back`；本地已移除临时 Cargo、vcpkg 缓存、Debug 中间产物和 Python/Node 缓存，保留引擎、发行构建产物、Git 与 `.backup`
+
 
 
 ## 相对原项目的升级
