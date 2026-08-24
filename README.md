@@ -1,4 +1,4 @@
-OOOSplat 本地升级版 0.47 查看最新分支，现在最新分支已经无法合并到main了
+OOOSplat 本地升级版 0.47 查看[最新仓库](https://github.com/JaminYan/SplatMod-Video2Splat)，因为无法合并到原项目，所以新单开了
 
 Windows 本地视频转 3D Gaussian Splatting 桌面应用。选择 MP4/MOV 视频后，应用在本机完成抽帧、COLMAP 稀疏重建与训练，并生成标准 Gaussian PLY。默认训练后端为 Brush；gsplat CUDA 是通过运行时健康检查后才可选的实验后端。
 
